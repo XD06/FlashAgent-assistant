@@ -360,42 +360,41 @@ function applySettingsWindowTheme(win: BrowserWindow | null = settingsWindow): v
   }
 }
 
+const pendingInitialReveal = new WeakSet<BrowserWindow>()
+
 /** Reveal a `show: false` BrowserWindow on `ready-to-show`, with a post-load
  * fallback timer because Chromium on Windows occasionally omits `ready-to-show`
  * after `did-finish-load` completes. Cancels automatically if shown early
  * (e.g. via tray click) or closed before reveal. */
 function revealOnFirstReady(win: BrowserWindow, reveal: () => void, fallbackMs = 300): void {
-  let revealed = false
+  pendingInitialReveal.add(win)
   let fallbackTimer: NodeJS.Timeout | null = null
-  const clearFallback = (): void => {
+  const finish = (): void => {
+    pendingInitialReveal.delete(win)
     if (fallbackTimer) {
       clearTimeout(fallbackTimer)
       fallbackTimer = null
     }
   }
   const run = (): void => {
-    if (revealed || win.isDestroyed()) return
-    revealed = true
-    clearFallback()
+    if (!pendingInitialReveal.has(win) || win.isDestroyed()) return
+    finish()
     reveal()
   }
   win.once('ready-to-show', run)
   win.webContents.once('did-finish-load', () => {
-    if (revealed || win.isDestroyed()) return
+    if (!pendingInitialReveal.has(win) || win.isDestroyed()) return
     fallbackTimer = setTimeout(run, fallbackMs)
   })
-  win.once('show', () => {
-    revealed = true
-    clearFallback()
-  })
-  win.once('closed', clearFallback)
+  win.once('show', finish)
+  win.once('closed', finish)
 }
 
 function createSettingsWindow(): BrowserWindow {
   if (settingsWindow && !settingsWindow.isDestroyed()) {
+    if (pendingInitialReveal.has(settingsWindow)) return settingsWindow
     if (settingsWindow.isMinimized()) settingsWindow.restore()
     app.dock?.show()
-    applySettingsWindowTheme(settingsWindow)
     settingsWindow.show()
     settingsWindow.focus()
     return settingsWindow
@@ -454,7 +453,6 @@ function createSettingsWindow(): BrowserWindow {
   })
   revealOnFirstReady(win, () => {
     app.dock?.show()
-    applySettingsWindowTheme(win)
     win.show()
     win.focus()
   })
@@ -583,6 +581,7 @@ function openTranslateWindow(): void {
     }))
   const existing = pickReusableSubWindow(candidates)
   if (existing) {
+    if (pendingInitialReveal.has(existing)) return
     cancelTranslateIdleDestroy(existing)
     if (existing.isMinimized()) existing.restore()
     if (!existing.isVisible()) {

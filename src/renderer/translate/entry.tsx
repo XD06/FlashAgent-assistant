@@ -376,10 +376,9 @@ function TranslateWindow() {
   // window.innerHeight).
   const lastReportedHeightRef = React.useRef(0)
   React.useLayoutEffect(() => {
-    const rootEl = windowRef.current ?? document.getElementById('root')
-    if (!rootEl) return
+    const target = windowRef.current
+    if (!loaded || !target) return
     const report = (): void => {
-      const target = windowRef.current ?? rootEl
       const height = Math.ceil(target.getBoundingClientRect().height)
       if (height > 0 && Math.abs(height - lastReportedHeightRef.current) >= 1) {
         lastReportedHeightRef.current = height
@@ -388,9 +387,9 @@ function TranslateWindow() {
     }
     report()
     const observer = new ResizeObserver(report)
-    observer.observe(rootEl)
+    observer.observe(target)
     return () => observer.disconnect()
-  }, [])
+  }, [loaded])
 
   // Persist language picks across sessions (this window only).
   React.useEffect(() => {
