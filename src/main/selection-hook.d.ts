@@ -8,6 +8,7 @@ declare module 'selection-hook' {
     text: string
     programName: string
     isFullscreen?: boolean
+    method?: number
     posLevel: number
     mousePosStart: Point
     mousePosEnd: Point
@@ -24,6 +25,7 @@ declare module 'selection-hook' {
   export interface MouseEventData {
     x: number
     y: number
+    button?: number
   }
 
   export interface SelectionHookInstance {
@@ -35,12 +37,22 @@ declare module 'selection-hook' {
     getCurrentSelection(): TextSelectionData | null
     setSelectionPassiveMode(passive: boolean): void
     setGlobalFilterMode(mode: number, list: string[]): boolean
+    enableClipboard(): boolean
+    disableClipboard(): boolean
     setClipboardMode(mode: number, programList?: string[]): boolean
+    setFineTunedList(listType: number, programList?: string[]): boolean
     writeToClipboard(text: string): boolean
   }
 
   export interface SelectionHookConstructor {
     new (): SelectionHookInstance
+    SelectionMethod: {
+      NONE: number
+      UIA: number
+      ACCESSIBLE: number
+      AXAPI: number
+      CLIPBOARD: number
+    }
     PositionLevel: {
       NONE: number
       MOUSE_SINGLE: number
@@ -52,6 +64,10 @@ declare module 'selection-hook' {
       DEFAULT: number
       INCLUDE_LIST: number
       EXCLUDE_LIST: number
+    }
+    FineTunedListType: {
+      EXCLUDE_CLIPBOARD_CURSOR_DETECT: number
+      INCLUDE_CLIPBOARD_DELAY_READ: number
     }
   }
 

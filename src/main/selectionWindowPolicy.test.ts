@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest'
 import type { ActionItem } from '@shared/types'
 import {
   cascadeWindowOrigin,
+  classifySelectionGesture,
   hasUsableSelectionRect,
   isPointInsideToolbarHitbox,
+  isPointNearSelectionRect,
   isValidSelectionPoint,
   pickReusableSubWindow,
+  resolveClipboardFallbackConfig,
   resolveLiveActionItem
 } from './selectionWindowPolicy'
 
@@ -85,5 +88,109 @@ describe('selectionWindowPolicy', () => {
     expect(isPointInsideToolbarHitbox({ x: 908, y: 353 }, bounds, 390, 16, 36)).toBe(true)
     expect(isPointInsideToolbarHitbox({ x: 495, y: 330 }, bounds, 390, 16, 36)).toBe(false)
     expect(isPointInsideToolbarHitbox({ x: 700, y: 360 }, bounds, 390, 16, 36)).toBe(false)
+  })
+
+  it('resolves clipboard fallback config safely per mode and platform', () => {
+    expect(resolveClipboardFallbackConfig('off', 'win32', 'FlashAgent.exe')).toEqual({
+      enabled: false,
+      filterMode: 'default',
+      filterList: [],
+      excludeCursorDetectList: [],
+      delayReadList: []
+    })
+
+    const winCompat = resolveClipboardFallbackConfig('compat', 'win32', 'chrome.exe')
+    expect(winCompat.enabled).toBe(true)
+    expect(winCompat.filterMode).toBe('include')
+    expect(winCompat.filterList).not.toContain('chrome.exe')
+    expect(winCompat.filterList).toEqual(expect.arrayContaining(['msedge.exe', 'wechat.exe', 'acrobat.exe']))
+    expect(winCompat.filterList).not.toContain('wt.exe')
+    expect(winCompat.filterList).not.toContain('powershell.exe')
+    expect(winCompat.filterList).not.toContain('cmd.exe')
+    expect(winCompat.excludeCursorDetectList).toContain('acrobat.exe')
+    expect(winCompat.delayReadList).toContain('acrobat.exe')
+
+    const winCompatReal = resolveClipboardFallbackConfig('compat', 'win32', 'FlashAgent-assistant.exe')
+    expect(winCompatReal.filterList).toContain('chrome.exe')
+
+    const winAll = resolveClipboardFallbackConfig('all', 'win32', 'MyCustomHost.exe')
+    expect(winAll.enabled).toBe(true)
+    expect(winAll.filterMode).toBe('exclude')
+    expect(winAll.filterList).toEqual(
+      expect.arrayContaining([
+        'wt.exe',
+        'windowsterminal.exe',
+        'cmd.exe',
+        'powershell.exe',
+        'pwsh.exe',
+        'explorer.exe',
+        'flashagent-assistant.exe',
+        'electron.exe',
+        'mycustomhost.exe'
+      ])
+    )
+    expect(winAll.excludeCursorDetectList).toContain('cajviewer.exe')
+    expect(winAll.delayReadList).toContain('wps.exe')
+
+    const macCompat = resolveClipboardFallbackConfig('compat', 'darwin', 'FlashAgent-assistant')
+    expect(macCompat.enabled).toBe(true)
+    expect(macCompat.filterMode).toBe('include')
+    expect(macCompat.filterList).toEqual(expect.arrayContaining(['google chrome', 'safari', 'wechat', 'preview']))
+    expect(macCompat.excludeCursorDetectList).toEqual([])
+    expect(macCompat.delayReadList).toEqual([])
+
+    const macAll = resolveClipboardFallbackConfig('all', 'darwin', 'CustomApp')
+    expect(macAll.enabled).toBe(true)
+    expect(macAll.filterMode).toBe('exclude')
+    expect(macAll.filterList).toEqual(expect.arrayContaining(['terminal', 'iterm2', 'finder', 'customapp']))
+
+    expect(resolveClipboardFallbackConfig('compat', 'linux').enabled).toBe(false)
+  })
+
+  it('classifies drags and HiDPI-jitter double-clicks while rejecting invalid gestures', () => {
+    expect(
+      classifySelectionGesture({ x: 100, y: 200, time: 1000, button: 0 }, { x: 107, y: 200, time: 1120, button: 0 }, null)
+    ).toBe('drag')
+
+    // HiDPI dead-zone double-click (5px jitter inside click + 7px drift between clicks)
+    const firstClick = { x: 300, y: 400, downTime: 1000, upTime: 1090 }
+    expect(
+      classifySelectionGesture(
+        { x: 302, y: 401, time: 1210, button: 0 },
+        { x: 307, y: 404, time: 1290, button: 0 },
+        firstClick
+      )
+    ).toBe('double-click')
+
+    // Too slow between clicks -> rejected
+    expect(
+      classifySelectionGesture(
+        { x: 300, y: 400, time: 2000, button: 0 },
+        { x: 301, y: 400, time: 2050, button: 0 },
+        firstClick
+      )
+    ).toBeNull()
+
+    // Right button -> rejected even when dragged
+    expect(
+      classifySelectionGesture({ x: 100, y: 200, time: 1000, button: 2 }, { x: 180, y: 200, time: 1120, button: 2 }, null)
+    ).toBeNull()
+
+    // Drag longer than 8s -> rejected
+    expect(
+      classifySelectionGesture({ x: 100, y: 200, time: 1000, button: 0 }, { x: 200, y: 200, time: 9500, button: 0 }, null)
+    ).toBeNull()
+  })
+
+  it('checks pointer proximity to UIA selection bounds to avoid unrelated drag re-triggers', () => {
+    const selectionRect = {
+      startTop: { x: 200, y: 300 },
+      startBottom: { x: 200, y: 324 },
+      endTop: { x: 500, y: 300 },
+      endBottom: { x: 500, y: 324 }
+    }
+    expect(isPointNearSelectionRect([{ x: 540, y: 330 }], selectionRect)).toBe(true)
+    expect(isPointNearSelectionRect([{ x: 300, y: 20 }], selectionRect)).toBe(false)
+    expect(isPointNearSelectionRect([{ x: -99999, y: -99999 }], selectionRect)).toBe(false)
   })
 })

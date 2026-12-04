@@ -106,6 +106,7 @@ export const defaultSettings: AppSettings = {
   chatColorMode: 'semantic',
   enabled: false,
   triggerMode: 'selected',
+  clipboardFallbackMode: 'compat',
   compactToolbar: false,
   followToolbar: true,
   rememberWindowSize: false,

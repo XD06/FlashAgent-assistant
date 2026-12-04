@@ -1,6 +1,6 @@
 import { BrowserWindow, clipboard, ipcMain, screen, systemPreferences } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { IPC } from '@shared/ipc'
 import { shouldProcessProgram } from '@shared/selectionFilter'
 import type { ActionItem, ActionPayload, AppSettings, SelectedTextPayload } from '@shared/types'
@@ -8,10 +8,13 @@ import { isMac, isWin } from './platform'
 import { hasActiveStream } from './activeStreams'
 import {
   cascadeWindowOrigin,
+  classifySelectionGesture,
   hasUsableSelectionRect,
   isPointInsideToolbarHitbox,
+  isPointNearSelectionRect,
   isValidSelectionPoint,
   pickReusableSubWindow,
+  resolveClipboardFallbackConfig,
   resolveLiveActionItem
 } from './selectionWindowPolicy'
 import type {
@@ -32,17 +35,18 @@ const TOOLBAR_SHADOW_PADDING = 16
 const ACTION_WIDTH = 560
 const ACTION_HEIGHT = 420
 const ACTION_SHADOW_PADDING = 0
+const UIA_RETRY_DELAY_MS = 75
+const WHEEL_HIDE_GRACE_MS = 150
 // A hidden action/chat window still holds its renderer (tens of MB plus chat
 // DOM). Same trade-off as the settings window: keep close-to-hide instant
 // reopen, destroy the renderer after 60s hidden.
 const ACTION_IDLE_DESTROY_MS = 60_000
 
 // selection-hook ships a "clipboard fallback" that simulates Ctrl+Insert then
-// Ctrl+C when UIA/IAccessible can't read the selection. Simulated copies are
-// destructive: Ctrl+C kills CLIs in terminals, fires clipboard managers on
-// every double-click/long-press, and pollutes clipboard history. We disable
-// the fallback entirely and rely on the non-invasive accessibility APIs only;
-// the rare app exposing neither simply won't trigger the toolbar.
+// Ctrl+C when UIA/IAccessible can't read the selection. Enabling it globally
+// breaks terminals (Ctrl+C -> SIGINT) and can deadlock same-process Electron
+// selections; we isolate terminals/shells/self strictly via resolveClipboardFallbackConfig
+// and let users choose between Off, Browsers & readers ('compat'), or All ('all').
 
 export class SelectionService {
   private hookCtor: SelectionHookConstructor | null = null
@@ -71,6 +75,12 @@ export class SelectionService {
   private quitting = false
   private lastActionSize = { width: 0, height: 0 } // lazily initialized from settings
   private hideListenerActive = false
+  private gestureListenersActive = false
+  private clipboardEnabled = false
+  private uiaRetryTimer: NodeJS.Timeout | null = null
+  private gestureDown: { x: number; y: number; time: number; button?: number } | null = null
+  private lastValidClick: { x: number; y: number; downTime: number; upTime: number } | null = null
+  private toolbarShownAt = 0
 
   constructor(
     private getSettings: () => AppSettings,
@@ -110,9 +120,11 @@ export class SelectionService {
         enableClipboard: false
       })
     ) {
+      this.hook.off('text-selection', this.handleSelection)
       return false
     }
 
+    this.attachGestureListeners()
     this.started = true
     this.applySettings(this.getSettings())
     return true
@@ -120,10 +132,16 @@ export class SelectionService {
 
   stop(): void {
     if (!this.hook || !this.started) return
+    this.cancelUiaRetry()
+    this.detachGestureListeners()
     this.stopHideListeners()
     this.clearToolbarIdleTimer()
     this.clearToolbarShowFallbackTimer()
     this.clearToolbarPointerDownState()
+    this.gestureDown = null
+    this.lastValidClick = null
+    this.clipboardEnabled = false
+    this.toolbarShownAt = 0
     this.pendingToolbarShow = null
     this.pendingInitialSelection = null
     this.toolbarReady = false
@@ -159,15 +177,46 @@ export class SelectionService {
     this.hook.setGlobalFilterMode(modeMap[settings.filterMode], settings.filterList)
 
     this.hook.setSelectionPassiveMode(settings.triggerMode === 'shortcut')
+
+    const clipCfg = resolveClipboardFallbackConfig(
+      settings.clipboardFallbackMode,
+      process.platform,
+      basename(process.execPath)
+    )
+    if (clipCfg.enabled) {
+      const clipModeMap = {
+        default: this.hookCtor.FilterMode.DEFAULT,
+        include: this.hookCtor.FilterMode.INCLUDE_LIST,
+        exclude: this.hookCtor.FilterMode.EXCLUDE_LIST
+      }
+      this.hook.enableClipboard()
+      this.hook.setClipboardMode(clipModeMap[clipCfg.filterMode], clipCfg.filterList)
+      if (this.hookCtor.FineTunedListType && typeof this.hook.setFineTunedList === 'function') {
+        this.hook.setFineTunedList(
+          this.hookCtor.FineTunedListType.EXCLUDE_CLIPBOARD_CURSOR_DETECT,
+          clipCfg.excludeCursorDetectList
+        )
+        this.hook.setFineTunedList(
+          this.hookCtor.FineTunedListType.INCLUDE_CLIPBOARD_DELAY_READ,
+          clipCfg.delayReadList
+        )
+      }
+      this.clipboardEnabled = true
+    } else {
+      this.hook.disableClipboard()
+      this.clipboardEnabled = false
+    }
   }
 
   processShortcutSelection(): void {
-    if (!this.hook || !this.started || this.getSettings().triggerMode !== 'shortcut') return
+    if (!this.hook || !this.started || !this.getSettings().enabled) return
+    this.cancelUiaRetry()
     const selection = this.hook.getCurrentSelection()
     if (selection) this.handleSelection(selection, true)
   }
 
   hideToolbar(): void {
+    this.cancelUiaRetry()
     this.stopHideListeners()
     this.clearToolbarShowFallbackTimer()
     this.clearToolbarPointerDownState()
@@ -214,6 +263,7 @@ export class SelectionService {
       if (this.toolbarWindow && !this.toolbarWindow.isDestroyed() && !this.toolbarWindow.isVisible()) {
         this.toolbarWindow.close()
         this.toolbarWindow = null
+        this.toolbarReady = false
       }
     }, 30_000)
   }
@@ -585,6 +635,7 @@ export class SelectionService {
   }
 
   private handleSelection = (selection: TextSelectionData, fromShortcut = false): void => {
+    this.cancelUiaRetry()
     if (!fromShortcut && this.toolbarPointerDownActive) return
     const text = selection.text?.trim()
     if (!text) return
@@ -604,6 +655,7 @@ export class SelectionService {
     this.pendingInitialSelection = payload
     if (!this.toolbarReady) {
       this.clearToolbarIdleTimer()
+      this.toolbarShownAt = Date.now()
       this.pendingToolbarShow = { anchor: point, orientation, payload }
       this.startHideListeners()
       return
@@ -680,6 +732,7 @@ export class SelectionService {
     this.clearToolbarShowFallbackTimer()
     this.pendingToolbarShow = null
     this.pendingInitialSelection = payload
+    this.toolbarShownAt = Date.now()
     const position = this.calculateToolbarPosition(anchor, orientation)
     const toolbarBounds = {
       x: position.x - TOOLBAR_SHADOW_PADDING,
@@ -858,11 +911,138 @@ export class SelectionService {
     })
   }
 
+  private attachGestureListeners(): void {
+    if (!this.hook || this.gestureListenersActive) return
+    this.hook.off('mouse-down', this.handleGestureMouseDown)
+    this.hook.off('mouse-up', this.handleGestureMouseUp)
+    this.hook.off('mouse-wheel', this.handleGestureCancelRetry)
+    this.hook.off('key-down', this.handleGestureKeyDown)
+    this.hook.on('mouse-down', this.handleGestureMouseDown)
+    this.hook.on('mouse-up', this.handleGestureMouseUp)
+    this.hook.on('mouse-wheel', this.handleGestureCancelRetry)
+    this.hook.on('key-down', this.handleGestureKeyDown)
+    this.gestureListenersActive = true
+  }
+
+  private detachGestureListeners(): void {
+    if (!this.hook || !this.gestureListenersActive) return
+    this.hook.off('mouse-down', this.handleGestureMouseDown)
+    this.hook.off('mouse-up', this.handleGestureMouseUp)
+    this.hook.off('mouse-wheel', this.handleGestureCancelRetry)
+    this.hook.off('key-down', this.handleGestureKeyDown)
+    this.gestureListenersActive = false
+  }
+
+  private cancelUiaRetry(): void {
+    if (this.uiaRetryTimer) {
+      clearTimeout(this.uiaRetryTimer)
+      this.uiaRetryTimer = null
+    }
+  }
+
+  /** Read current selection via UIA/IAccessible only. GetCurrentSelection sets
+   * is_triggered_by_user=true in native code (which skips cursor-shape checks),
+   * so we temporarily disable clipboard fallback around the call to guarantee
+   * zero simulated Ctrl+C and zero main-thread blocking on automatic retries. */
+  private readSelectionWithoutClipboard(): TextSelectionData | null {
+    if (!this.hook || !this.started) return null
+    if (!this.clipboardEnabled) {
+      return this.hook.getCurrentSelection()
+    }
+    this.hook.disableClipboard()
+    try {
+      return this.hook.getCurrentSelection()
+    } finally {
+      if (this.started && this.clipboardEnabled) {
+        this.hook.enableClipboard()
+      }
+    }
+  }
+
+  private handleGestureMouseDown = (event: MouseEventData): void => {
+    this.cancelUiaRetry()
+    if (event.button !== undefined && event.button !== 0) {
+      this.gestureDown = null
+      return
+    }
+    if (this.toolbarWindow && !this.toolbarWindow.isDestroyed() && this.toolbarWindow.isVisible()) {
+      const dipPoint = isWin ? screen.screenToDipPoint({ x: event.x, y: event.y }) : { x: event.x, y: event.y }
+      const inside = isPointInsideToolbarHitbox(
+        dipPoint,
+        this.toolbarWindow.getBounds(),
+        this.toolbarWidth,
+        TOOLBAR_SHADOW_PADDING,
+        TOOLBAR_HEIGHT
+      )
+      if (inside) {
+        this.gestureDown = null
+        return
+      }
+    }
+    this.gestureDown = { x: event.x, y: event.y, time: Date.now(), button: event.button }
+  }
+
+  private handleGestureMouseUp = (event: MouseEventData): void => {
+    if (event.button !== undefined && event.button !== 0) return
+    const down = this.gestureDown
+    this.gestureDown = null
+    if (!down || this.toolbarPointerDownActive) return
+
+    const up = { x: event.x, y: event.y, time: Date.now(), button: event.button }
+    const gesture = classifySelectionGesture(down, up, this.lastValidClick)
+    if (up.time - down.time <= 400 && Math.hypot(up.x - down.x, up.y - down.y) <= 12) {
+      this.lastValidClick = { x: up.x, y: up.y, downTime: down.time, upTime: up.time }
+    } else {
+      this.lastValidClick = null
+    }
+    if (!gesture) return
+
+    const settings = this.getSettings()
+    if (!settings.enabled || settings.triggerMode !== 'selected') return
+
+    this.cancelUiaRetry()
+    this.uiaRetryTimer = setTimeout(() => {
+      this.uiaRetryTimer = null
+      if (!this.started || this.toolbarPointerDownActive) return
+      const liveSettings = this.getSettings()
+      if (!liveSettings.enabled || liveSettings.triggerMode !== 'selected') return
+
+      const selection = this.readSelectionWithoutClipboard()
+      if (!selection || !selection.text?.trim()) return
+      if (!shouldProcessProgram(selection.programName, liveSettings.filterMode, liveSettings.filterList)) return
+      if (hasUsableSelectionRect(selection) && !isPointNearSelectionRect([down, up], selection)) return
+
+      const noneLevel = this.hookCtor?.PositionLevel.NONE ?? 0
+      const enriched: TextSelectionData = {
+        ...selection,
+        mousePosStart: { x: down.x, y: down.y },
+        mousePosEnd: { x: up.x, y: up.y },
+        posLevel:
+          selection.posLevel === noneLevel
+            ? gesture === 'double-click'
+              ? (this.hookCtor?.PositionLevel.MOUSE_SINGLE ?? 1)
+              : (this.hookCtor?.PositionLevel.MOUSE_DUAL ?? 2)
+            : selection.posLevel
+      }
+      this.handleSelection(enriched, false)
+    }, UIA_RETRY_DELAY_MS)
+  }
+
+  private handleGestureCancelRetry = (): void => {
+    this.cancelUiaRetry()
+  }
+
+  private handleGestureKeyDown = (event: KeyboardEventData): void => {
+    if (!this.isModifierKey(event.vkCode)) {
+      this.cancelUiaRetry()
+    }
+  }
+
   private startHideListeners(): void {
     if (!this.hook || this.hideListenerActive) return
     this.hook.on('mouse-down', this.handleMouseDownHide)
     this.hook.on('mouse-up', this.handleMouseUpClearPointer)
-    this.hook.on('mouse-wheel', this.handleHide)
+    this.hook.on('mouse-wheel', this.handleWheelHide)
     this.hook.on('key-down', this.handleKeyDownHide)
     this.hideListenerActive = true
   }
@@ -871,12 +1051,15 @@ export class SelectionService {
     if (!this.hook || !this.hideListenerActive) return
     this.hook.off('mouse-down', this.handleMouseDownHide)
     this.hook.off('mouse-up', this.handleMouseUpClearPointer)
-    this.hook.off('mouse-wheel', this.handleHide)
+    this.hook.off('mouse-wheel', this.handleWheelHide)
     this.hook.off('key-down', this.handleKeyDownHide)
     this.hideListenerActive = false
   }
 
-  private handleHide = (): void => this.hideToolbar()
+  private handleWheelHide = (): void => {
+    if (Date.now() - this.toolbarShownAt < WHEEL_HIDE_GRACE_MS) return
+    this.hideToolbar()
+  }
 
   private handleMouseUpClearPointer = (): void => {
     if (!this.toolbarPointerDownActive) return

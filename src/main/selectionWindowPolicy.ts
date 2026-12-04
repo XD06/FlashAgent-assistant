@@ -1,4 +1,4 @@
-import type { ActionItem } from '@shared/types'
+import type { ActionItem, ClipboardFallbackMode } from '@shared/types'
 
 export interface WindowReuseCandidate<T> {
   win: T
@@ -101,5 +101,255 @@ export function isPointInsideToolbarHitbox(
     point.x <= bounds.x + shadowPadding + pillWidth + hitSlop &&
     point.y >= bounds.y + shadowPadding - hitSlop &&
     point.y <= bounds.y + shadowPadding + toolbarHeight + hitSlop
+  )
+}
+
+export interface ClipboardFallbackConfig {
+  enabled: boolean
+  filterMode: 'default' | 'include' | 'exclude'
+  filterList: string[]
+  excludeCursorDetectList: string[]
+  delayReadList: string[]
+}
+
+const CLIPBOARD_COMPAT_APPS_WIN: readonly string[] = [
+  'chrome.exe',
+  'msedge.exe',
+  'firefox.exe',
+  'brave.exe',
+  'arc.exe',
+  'opera.exe',
+  'vivaldi.exe',
+  '360chrome.exe',
+  '360chromex.exe',
+  'qqbrowser.exe',
+  'sogouexplorer.exe',
+  'browser.exe',
+  'centbrowser.exe',
+  'zen.exe',
+  'floorp.exe',
+  'waterfox.exe',
+  'wechat.exe',
+  'weixin.exe',
+  'feishu.exe',
+  'lark.exe',
+  'dingtalk.exe',
+  'qq.exe',
+  'tim.exe',
+  'telegram.exe',
+  'discord.exe',
+  'slack.exe',
+  'notion.exe',
+  'obsidian.exe',
+  'typora.exe',
+  'siyuan.exe',
+  'logseq.exe',
+  'wps.exe',
+  'winword.exe',
+  'excel.exe',
+  'powerpnt.exe',
+  'acrobat.exe',
+  'acrord32.exe',
+  'foxitpdfreader.exe',
+  'foxitreader.exe',
+  'sumatrapdf.exe',
+  'cajviewer.exe',
+  'zotero.exe',
+  'calibre.exe',
+  'ebook-viewer.exe'
+]
+
+const CLIPBOARD_EXCLUDE_APPS_WIN: readonly string[] = [
+  'windowsterminal.exe',
+  'wt.exe',
+  'cmd.exe',
+  'powershell.exe',
+  'pwsh.exe',
+  'conhost.exe',
+  'mintty.exe',
+  'bash.exe',
+  'git-bash.exe',
+  'alacritty.exe',
+  'wezterm-gui.exe',
+  'kitty.exe',
+  'hyper.exe',
+  'tabby.exe',
+  'cmder.exe',
+  'conemu.exe',
+  'conemu64.exe',
+  'xshell.exe',
+  'securecrt.exe',
+  'putty.exe',
+  'mobaxterm.exe',
+  'finalshell.exe',
+  'electerm.exe',
+  'warp.exe',
+  'rio.exe',
+  'explorer.exe',
+  'flashagent-assistant.exe',
+  'electron.exe'
+]
+
+const WIN_EXCLUDE_CURSOR_DETECT_APPS: readonly string[] = [
+  'acrobat.exe',
+  'acrord32.exe',
+  'cajviewer.exe',
+  'foxitpdfreader.exe',
+  'foxitreader.exe',
+  'sumatrapdf.exe'
+]
+
+const WIN_DELAY_READ_APPS: readonly string[] = ['acrobat.exe', 'acrord32.exe', 'wps.exe']
+
+const CLIPBOARD_COMPAT_APPS_MAC: readonly string[] = [
+  'google chrome',
+  'microsoft edge',
+  'firefox',
+  'safari',
+  'arc',
+  'brave browser',
+  'wechat',
+  'feishu',
+  'lark',
+  'notion',
+  'obsidian',
+  'preview',
+  'adobe acrobat'
+]
+
+const CLIPBOARD_EXCLUDE_APPS_MAC: readonly string[] = [
+  'terminal',
+  'iterm2',
+  'warp',
+  'alacritty',
+  'wezterm',
+  'kitty',
+  'hyper',
+  'finder',
+  'flashagent-assistant',
+  'electron'
+]
+
+/** Resolve native selection-hook clipboard fallback policy while strictly isolating
+ * terminals/shells, desktop shells, and the Electron host process itself. */
+export function resolveClipboardFallbackConfig(
+  mode: ClipboardFallbackMode,
+  platform: NodeJS.Platform,
+  currentExecutableName?: string
+): ClipboardFallbackConfig {
+  if (mode === 'off' || (platform !== 'win32' && platform !== 'darwin')) {
+    return {
+      enabled: false,
+      filterMode: 'default',
+      filterList: [],
+      excludeCursorDetectList: [],
+      delayReadList: []
+    }
+  }
+
+  const selfName = currentExecutableName?.trim().toLowerCase() ?? ''
+  const isWin = platform === 'win32'
+  const compatApps = isWin ? CLIPBOARD_COMPAT_APPS_WIN : CLIPBOARD_COMPAT_APPS_MAC
+  const excludeApps = isWin ? CLIPBOARD_EXCLUDE_APPS_WIN : CLIPBOARD_EXCLUDE_APPS_MAC
+  const excludeCursorDetectList = isWin ? [...WIN_EXCLUDE_CURSOR_DETECT_APPS] : []
+  const delayReadList = isWin ? [...WIN_DELAY_READ_APPS] : []
+
+  if (mode === 'compat') {
+    return {
+      enabled: true,
+      filterMode: 'include',
+      filterList: selfName ? compatApps.filter((name) => name !== selfName) : [...compatApps],
+      excludeCursorDetectList,
+      delayReadList
+    }
+  }
+
+  const filterList = [...excludeApps]
+  if (selfName && !filterList.includes(selfName)) {
+    filterList.push(selfName)
+  }
+  return {
+    enabled: true,
+    filterMode: 'exclude',
+    filterList,
+    excludeCursorDetectList,
+    delayReadList
+  }
+}
+
+export interface SelectionGestureSample {
+  x: number
+  y: number
+  time: number
+  button?: number
+}
+
+export interface ClickGestureSample {
+  x: number
+  y: number
+  downTime: number
+  upTime: number
+}
+
+/** Classify a left-button mouse-down/up pair into a drag or HiDPI-tolerant double-click
+ * so delayed UIA retry can bridge async accessibility updates and the 3..8px dead zone. */
+export function classifySelectionGesture(
+  down: SelectionGestureSample,
+  up: SelectionGestureSample,
+  prevClick: ClickGestureSample | null
+): 'drag' | 'double-click' | null {
+  if ((down.button !== undefined && down.button !== 0) || (up.button !== undefined && up.button !== 0)) {
+    return null
+  }
+  const duration = up.time - down.time
+  if (duration < 0 || duration > 8000) return null
+
+  const dist = Math.hypot(up.x - down.x, up.y - down.y)
+  if (dist >= 6) return 'drag'
+
+  if (
+    prevClick &&
+    duration <= 400 &&
+    prevClick.upTime - prevClick.downTime <= 400 &&
+    down.time - prevClick.upTime >= 0 &&
+    down.time - prevClick.upTime <= 500 &&
+    dist <= 12 &&
+    Math.hypot(up.x - prevClick.x, up.y - prevClick.y) <= 12
+  ) {
+    return 'double-click'
+  }
+
+  return null
+}
+
+/** Verify at least one pointer sample lies near the UIA selection bounding box so
+ * unrelated window drags (e.g. moving a title bar while old text remains selected)
+ * do not re-trigger the toolbar on delayed UIA retry. */
+export function isPointNearSelectionRect(
+  points: readonly ScreenPoint[],
+  selection: {
+    startTop: ScreenPoint
+    startBottom: ScreenPoint
+    endTop: ScreenPoint
+    endBottom: ScreenPoint
+  },
+  padX = 180,
+  padY = 120
+): boolean {
+  const corners = [selection.startTop, selection.startBottom, selection.endTop, selection.endBottom]
+  const xs = corners.map((pt) => pt.x)
+  const ys = corners.map((pt) => pt.y)
+  const minX = Math.min(...xs)
+  const maxX = Math.max(...xs)
+  const minY = Math.min(...ys)
+  const maxY = Math.max(...ys)
+
+  return points.some(
+    (pt) =>
+      isValidSelectionPoint(pt) &&
+      pt.x >= minX - padX &&
+      pt.x <= maxX + padX &&
+      pt.y >= minY - padY &&
+      pt.y <= maxY + padY
   )
 }

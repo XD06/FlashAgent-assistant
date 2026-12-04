@@ -457,4 +457,14 @@ describe('multi-theme settings normalization', () => {
     expect(normalizeSettings({ smartAutoCompact: false }).smartAutoCompact).toBe(false)
     expect(normalizeSettings({ smartAutoCompact: 'yes' as never }).smartAutoCompact).toBe(true)
   })
+
+  it('normalizes clipboardFallbackMode and defaults invalid values to compat', () => {
+    expect(defaultSettings.clipboardFallbackMode).toBe('compat')
+    expect(normalizeSettings({}).clipboardFallbackMode).toBe('compat')
+    expect(normalizeSettings({ clipboardFallbackMode: 'off' }).clipboardFallbackMode).toBe('off')
+    expect(normalizeSettings({ clipboardFallbackMode: 'compat' }).clipboardFallbackMode).toBe('compat')
+    expect(normalizeSettings({ clipboardFallbackMode: 'all' }).clipboardFallbackMode).toBe('all')
+    expect(normalizeSettings({ clipboardFallbackMode: 'unsafe' as never }).clipboardFallbackMode).toBe('compat')
+    expect(normalizeSettings({ clipboardFallbackMode: 123 as never }).clipboardFallbackMode).toBe('compat')
+  })
 })

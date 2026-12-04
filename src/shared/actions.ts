@@ -7,6 +7,7 @@ import type {
   AppLanguage,
   AppSettings,
   ChatColorMode,
+  ClipboardFallbackMode,
   ColorStyle,
   CommandShell,
   OcrEngineId,
@@ -129,6 +130,7 @@ export function mergeSettings(current: AppSettings, patch: SettingsPatch): AppSe
     colorStyle: normalizeColorStyle(rest.colorStyle ?? current.colorStyle),
     chatColorMode: normalizeChatColorMode(rest.chatColorMode ?? current.chatColorMode),
     triggerMode: normalizeTriggerMode(rest.triggerMode ?? current.triggerMode),
+    clipboardFallbackMode: normalizeClipboardFallbackMode(rest.clipboardFallbackMode ?? current.clipboardFallbackMode),
     filterMode: normalizeFilterMode(rest.filterMode ?? current.filterMode),
     commandShell: normalizeCommandShell(rest.commandShell ?? current.commandShell),
     ocrEngine: normalizeOcrEngine(rest.ocrEngine ?? current.ocrEngine),
@@ -180,6 +182,11 @@ export function normalizeSettings(value: unknown): AppSettings {
 
 function normalizeTriggerMode(mode: unknown): TriggerMode {
   return mode === 'shortcut' ? 'shortcut' : 'selected'
+}
+
+function normalizeClipboardFallbackMode(mode: unknown): ClipboardFallbackMode {
+  if (mode === 'off' || mode === 'all') return mode
+  return 'compat'
 }
 
 function normalizeThemeMode(mode: unknown): ThemeMode {

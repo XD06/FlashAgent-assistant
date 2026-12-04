@@ -19,6 +19,7 @@ import type {
   AppLanguage,
   AppSettings,
   ChatColorMode,
+  ClipboardFallbackMode,
   ColorStyle,
   FilterMode,
   OcrEngineId,
@@ -1585,6 +1586,18 @@ function SettingsApp() {
                   { value: 'shortcut', label: t('triggerShortcut') }
                 ]}
                 onChange={(triggerMode) => update({ triggerMode })}
+              />
+            </SettingRow>
+            <SettingRow title={t('clipboardFallbackMode')} description={t('clipboardFallbackModeDesc')}>
+              <SegmentedControl<ClipboardFallbackMode>
+                value={settings.clipboardFallbackMode}
+                ariaLabel={t('clipboardFallbackMode')}
+                options={[
+                  { value: 'off', label: t('clipboardFallbackOff') },
+                  { value: 'compat', label: t('clipboardFallbackCompat') },
+                  { value: 'all', label: t('clipboardFallbackAll') }
+                ]}
+                onChange={(clipboardFallbackMode) => update({ clipboardFallbackMode })}
               />
             </SettingRow>
             <SettingRow title={t('compactToolbar')} description={t('compactToolbarDesc')}>

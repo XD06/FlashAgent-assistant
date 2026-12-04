@@ -1,4 +1,9 @@
 export type TriggerMode = 'selected' | 'shortcut'
+/** Clipboard fallback strategy when UIA/IAccessible cannot read the selection.
+ * - 'off': Accessibility APIs only (never sends Ctrl+Insert / Ctrl+C).
+ * - 'compat': Clipboard fallback only for curated safe browsers, chat, doc & PDF readers.
+ * - 'all': Clipboard fallback for all apps except terminals, shells, desktop shell, and FlashAgent itself. */
+export type ClipboardFallbackMode = 'off' | 'compat' | 'all'
 export type FilterMode = 'default' | 'whitelist' | 'blacklist'
 /** Windows shell for agent run_command: auto = Git Bash if installed, else PowerShell.
  * 'pwsh' = PowerShell 7+ (separate pwsh.exe); 'powershell' = built-in Windows PowerShell 5. */
@@ -152,6 +157,7 @@ export interface AppSettings {
   chatColorMode: ChatColorMode
   enabled: boolean
   triggerMode: TriggerMode
+  clipboardFallbackMode: ClipboardFallbackMode
   compactToolbar: boolean
   followToolbar: boolean
   rememberWindowSize: boolean
