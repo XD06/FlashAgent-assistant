@@ -19,6 +19,9 @@ import { computeDiffStats } from './diffStats'
 import {
   aggregateEventDiffStats,
   getTurnProcessFold,
+  hasInteractiveToolPrompt,
+  shouldAutoExpandToolRowDetail,
+  shouldAutoOpenToolGroup,
   summarizeProcessFold,
   type TurnBlock
 } from './turnCollapse'
@@ -771,14 +774,8 @@ const AgentToolRow = React.memo(function AgentToolRow({
     (!needsInput && event.askUser)
   )
 
-  // Auto-expand during streaming, execution (running), pending-approval, awaiting-input, or on error
-  const isLive =
-    event.state === 'streaming' ||
-    event.state === 'running' ||
-    event.state === 'pending-approval' ||
-    event.state === 'awaiting-input'
   const isError = event.state === 'error' || event.state === 'rejected'
-  const showDetail = userToggledOpen !== null ? userToggledOpen : (isLive || isError)
+  const showDetail = userToggledOpen !== null ? userToggledOpen : shouldAutoExpandToolRowDetail(event, live)
   const canRevert = (event.toolName === 'write_file' || event.toolName === 'edit_file') && event.state === 'done'
   const diffStats =
     category === 'write' || event.oldText !== undefined || event.newText !== undefined
@@ -984,8 +981,9 @@ function summarizeToolGroup(events: AgentToolEvent[], active: boolean, isZh: boo
 }
 
 /** A run of consecutive tool calls rendered on the flat canvas with a crisp
- * roll-up summary header. Stays open only while currently active or carrying
- * errors; settled runs auto-collapse to one line unless manually opened. */
+ * roll-up summary header. Keeps compact tool/command entries visible by default
+ * (while each row's output/result stays collapsed until clicked) so streaming
+ * avoids layout jitter, and reopens on incoming approval/question prompts. */
 function AgentToolGroup({
   events,
   live,
@@ -1009,8 +1007,16 @@ function AgentToolGroup({
       ev.state === 'streaming'
   )
   const hasError = events.some((ev) => ev.state === 'error' || ev.state === 'rejected')
-  const autoOpen = active || (current && live) || hasError
+  const autoOpen = shouldAutoOpenToolGroup(events, live)
+  const needsInteraction = hasInteractiveToolPrompt(events, live)
   const [manual, setManual] = React.useState<boolean | null>(null)
+  const prevNeedsInteractionRef = React.useRef(needsInteraction)
+  React.useEffect(() => {
+    if (!prevNeedsInteractionRef.current && needsInteraction) {
+      setManual(null)
+    }
+    prevNeedsInteractionRef.current = needsInteraction
+  }, [needsInteraction])
   const open = manual ?? autoOpen
   const summaryLabel = React.useMemo(
     () => summarizeToolGroup(events, active || (current && live), isZh),

@@ -145,3 +145,24 @@ export function summarizeProcessFold(prefix: readonly TurnBlock[], isZh: boolean
     label: isZh ? `已完成 · ${parts.join(' · ')}` : `Done · ${parts.join(' · ')}`
   }
 }
+
+/** Keep tool groups open by default so each compact 1-line tool/command entry
+ * stays visible during streaming and inspection without expand-collapse jitter;
+ * users can still collapse a group manually via its header. */
+export function shouldAutoOpenToolGroup(_events: readonly AgentToolEvent[], _live: boolean): boolean {
+  return true
+}
+
+/** True when a live tool group contains an interactive approval or question prompt
+ * that must override a previous manual collapse. */
+export function hasInteractiveToolPrompt(events: readonly AgentToolEvent[], live: boolean): boolean {
+  if (!live) return false
+  return events.some((ev) => ev.state === 'pending-approval' || ev.state === 'awaiting-input')
+}
+
+/** Auto-expand a tool row's detail pane only while a live call is waiting
+ * for user approval (so diffs/commands can be reviewed before clicking Allow).
+ * Command outputs and results stay collapsed by default until clicked. */
+export function shouldAutoExpandToolRowDetail(event: AgentToolEvent, live: boolean): boolean {
+  return live && event.state === 'pending-approval'
+}

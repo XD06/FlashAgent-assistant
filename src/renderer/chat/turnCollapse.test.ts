@@ -3,6 +3,9 @@ import type { AgentToolEvent } from '@shared/types'
 import {
   aggregateEventDiffStats,
   getTurnProcessFold,
+  hasInteractiveToolPrompt,
+  shouldAutoExpandToolRowDetail,
+  shouldAutoOpenToolGroup,
   summarizeProcessFold,
   type TurnBlock
 } from './turnCollapse'
@@ -184,5 +187,44 @@ describe('aggregateEventDiffStats', () => {
     ]
     expect(aggregateEventDiffStats(events)).toEqual({ added: 1, removed: 0 })
     expect(aggregateEventDiffStats([makeTool({ toolName: 'read_file' })])).toBeNull()
+  })
+})
+
+describe('default-collapsed tool auto-open helpers', () => {
+  it('keeps tool groups open so compact entries remain visible while keeping row outputs collapsed', () => {
+    const nonInteractiveStates: AgentToolEvent['state'][] = [
+      'streaming',
+      'queued',
+      'running',
+      'done',
+      'error',
+      'rejected'
+    ]
+    for (const state of nonInteractiveStates) {
+      const ev = makeTool({ state })
+      expect(shouldAutoOpenToolGroup([ev], true)).toBe(true)
+      expect(shouldAutoOpenToolGroup([ev], false)).toBe(true)
+      expect(hasInteractiveToolPrompt([ev], true)).toBe(false)
+      expect(hasInteractiveToolPrompt([ev], false)).toBe(false)
+      expect(shouldAutoExpandToolRowDetail(ev, true)).toBe(false)
+      expect(shouldAutoExpandToolRowDetail(ev, false)).toBe(false)
+    }
+  })
+
+  it('flags interactive prompts and auto-expands row details only on live pending approval', () => {
+    const approval = makeTool({ state: 'pending-approval' })
+    expect(shouldAutoOpenToolGroup([approval], true)).toBe(true)
+    expect(hasInteractiveToolPrompt([approval], true)).toBe(true)
+    expect(hasInteractiveToolPrompt([approval], false)).toBe(false)
+    expect(shouldAutoExpandToolRowDetail(approval, true)).toBe(true)
+    expect(shouldAutoExpandToolRowDetail(approval, false)).toBe(false)
+
+    const question = makeTool({ toolName: 'ask_user', state: 'awaiting-input' })
+    expect(shouldAutoOpenToolGroup([question], true)).toBe(true)
+    expect(hasInteractiveToolPrompt([question], true)).toBe(true)
+    expect(hasInteractiveToolPrompt([question], false)).toBe(false)
+    // AskUserCard renders live outside the collapsible detail pane.
+    expect(shouldAutoExpandToolRowDetail(question, true)).toBe(false)
+    expect(shouldAutoExpandToolRowDetail(question, false)).toBe(false)
   })
 })
