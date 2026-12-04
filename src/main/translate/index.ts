@@ -8,7 +8,7 @@ import { translateDeeplx } from './deeplx'
 import { lookupIcibaWord, translateIciba } from './iciba'
 import { lookupYoudaoWord } from './youdao'
 import { translateMicrosoft } from './microsoft'
-import { synthesizeSpeech } from './tts'
+import { synthesizeSpeech, type TtsFetchOptions } from './tts'
 import { translateTencent } from './tencent'
 import { translateYandex } from './yandex'
 import { addVocabulary, hasVocabulary, isEnglishWord } from '../vocabulary'
@@ -119,7 +119,7 @@ async function runService(
 }
 
 /** Register the quick-translate and TTS IPC handlers. */
-export function registerTranslateIpc(providerFetch: ProviderFetch): void {
+export function registerTranslateIpc(providerFetch: ProviderFetch, ttsOptions?: TtsFetchOptions): void {
   // One live run per window (keyed by requestId); a re-run aborts the stale set.
   const liveRequests = new Map<string, Set<AbortController>>()
 
@@ -178,7 +178,7 @@ export function registerTranslateIpc(providerFetch: ProviderFetch): void {
 
   ipcMain.handle(IPC.TtsSynthesize, (_event, text: string) => {
     if (typeof text !== 'string' || !text.trim()) throw new Error('TTS: empty text')
-    return synthesizeSpeech(text, getSettings().tts, providerFetch, AbortSignal.timeout(TTS_TIMEOUT_MS))
+    return synthesizeSpeech(text, getSettings().tts, providerFetch, AbortSignal.timeout(TTS_TIMEOUT_MS), ttsOptions)
   })
 
   // Youdao blocks direct hotlinking of its dictvoice audio, so the renderer

@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { buildMimoDirectorPrompt, synthesizeMimoSpeech, synthesizeOpenAiSpeech, synthesizeSpeech } from './tts'
+import {
+  buildMimoDirectorPrompt,
+  describeFetchError,
+  synthesizeMimoSpeech,
+  synthesizeOpenAiSpeech,
+  synthesizeSpeech
+} from './tts'
 import type { TtsSettings } from '@shared/types'
 import type { ProviderFetch } from '../ai/OpenAICompatibleClient'
 
@@ -113,6 +119,68 @@ describe('synthesizeSpeech', () => {
     await expect(
       synthesizeOpenAiSpeech('test', { ...dummyOpenAiTts, endpoint: '' }, fakeFetch, AbortSignal.timeout(5000))
     ).rejects.toThrow('TTS endpoint is not configured')
+  })
+
+  it('retries via fallbackFetch and runs onRetry when primary transport resets with ECONNRESET', async () => {
+    const resetErr = new TypeError('fetch failed', {
+      cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+    })
+    const primaryFetch: ProviderFetch = vi.fn().mockRejectedValueOnce(resetErr)
+    const fallbackFetch: ProviderFetch = vi.fn().mockResolvedValueOnce(new Response(new Uint8Array([5, 6, 7]), { status: 200 }))
+    const onRetry = vi.fn()
+
+    const dataUrl = await synthesizeOpenAiSpeech('hello', dummyOpenAiTts, primaryFetch, AbortSignal.timeout(5000), {
+      fallbackFetch,
+      onRetry
+    })
+
+    expect(primaryFetch).toHaveBeenCalledTimes(1)
+    expect(onRetry).toHaveBeenCalledTimes(1)
+    expect(fallbackFetch).toHaveBeenCalledTimes(1)
+    expect(dataUrl).toBe(`data:audio/mpeg;base64,${Buffer.from([5, 6, 7]).toString('base64')}`)
+  })
+
+  it('surfaces underlying socket error code when both primary and fallback fail', async () => {
+    const resetErr = new TypeError('fetch failed', {
+      cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+    })
+    const primaryFetch: ProviderFetch = vi.fn().mockRejectedValue(resetErr)
+    const fallbackFetch: ProviderFetch = vi.fn().mockRejectedValue(resetErr)
+
+    await expect(
+      synthesizeOpenAiSpeech('hello', dummyOpenAiTts, primaryFetch, AbortSignal.timeout(5000), {
+        fallbackFetch
+      })
+    ).rejects.toThrow('fetch failed (ECONNRESET)')
+  })
+
+  it('does not retry on HTTP error status or aborted signals', async () => {
+    const primaryHttp: ProviderFetch = vi.fn().mockResolvedValue(new Response('Forbidden', { status: 403 }))
+    const fallbackFetch: ProviderFetch = vi.fn()
+    await expect(
+      synthesizeOpenAiSpeech('hello', dummyOpenAiTts, primaryHttp, AbortSignal.timeout(5000), { fallbackFetch })
+    ).rejects.toThrow('TTS 403')
+    expect(fallbackFetch).not.toHaveBeenCalled()
+
+    const controller = new AbortController()
+    controller.abort()
+    const abortErr = new DOMException('Aborted', 'AbortError')
+    const primaryAborted: ProviderFetch = vi.fn().mockRejectedValue(abortErr)
+    const onRetry = vi.fn()
+    await expect(
+      synthesizeOpenAiSpeech('hello', dummyOpenAiTts, primaryAborted, controller.signal, { fallbackFetch, onRetry })
+    ).rejects.toThrow('Aborted')
+    expect(onRetry).not.toHaveBeenCalled()
+    expect(fallbackFetch).not.toHaveBeenCalled()
+  })
+
+  it('formats fetch error causes concisely', () => {
+    const nested = new TypeError('fetch failed', {
+      cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:10808'), { code: 'ECONNREFUSED' })
+    })
+    expect(describeFetchError(nested)).toBe('fetch failed (ECONNREFUSED)')
+    expect(describeFetchError(new Error('plain error'))).toBe('plain error')
+    expect(describeFetchError('raw string')).toBe('raw string')
   })
 })
 

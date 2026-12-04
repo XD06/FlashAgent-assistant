@@ -23,7 +23,7 @@ import { cancelApprovalsForRequest, cancelUserQuestionsForRequest, resolveApprov
 import { buildMemoryPrompt, ensureGlobalMemoryFile, getGlobalMemoryPath } from './memory'
 import { buildSkillsPrompt, getSkillsDir, readSkillMeta, scanSkills } from './skills'
 import { mcpManager } from './mcp/McpManager'
-import { applyProxy, getEffectiveProxyUrl, testProxy } from './proxy'
+import { applyProxy, forceRefreshSystemProxy, getEffectiveProxyUrl, refreshSystemProxyIfNeeded, testProxy } from './proxy'
 import { assessMcpRisk, isMcpToolName } from './mcp/mcpUtil'
 
 import {
@@ -86,13 +86,22 @@ const abortControllers = new Map<string, AbortController>()
 const injectionQueues = new Map<string, string[]>()
 // AI / Translate / TTS HTTP traffic: Node's fetch goes through undici's global dispatcher
 // configured by applyProxy (respects manual / system proxy with 64 connections and
-// zero-IPC stream buffering for silky-smooth token delivery). Fall back to net.fetch
-// if global fetch is unavailable.
-const providerFetch: ProviderFetch = (url, init) => {
+// zero-IPC stream buffering for silky-smooth token delivery). Re-check system proxy
+// (throttled) before sending so proxies started/toggled after app launch take effect
+// immediately. Fall back to net.fetch if global fetch is unavailable.
+const providerFetch: ProviderFetch = async (url, init) => {
   if (typeof fetch === 'function') {
+    await refreshSystemProxyIfNeeded(getSettings().proxyUrl, typeof url === 'string' ? url : undefined)
     return fetch(url, init)
   }
   return net.fetch(url, init)
+}
+
+const ttsFetchOptions = {
+  fallbackFetch: (url: string, init?: RequestInit) => net.fetch(url, init),
+  onRetry: async () => {
+    await forceRefreshSystemProxy(getSettings().proxyUrl, getSettings().tts.endpoint || undefined)
+  }
 }
 
 function createNativeImageFromFile(paths: string[], fallbackDataUrl: string): Electron.NativeImage {
@@ -920,7 +929,7 @@ function registerIpc(): void {
   selectionService.registerIpc()
   screenshotService.registerIpc()
   registerOcrIpc()
-  registerTranslateIpc(providerFetch)
+  registerTranslateIpc(providerFetch, ttsFetchOptions)
   initVocabulary(app.getPath('userData'))
   registerVocabularyIpc()
 
@@ -1045,7 +1054,9 @@ function registerIpc(): void {
   ipcMain.handle(IPC.ExtMcpReconnect, (_event, id: string) => {
     if (typeof id === 'string') mcpManager.reconnect(getSettings().mcpServers, id)
   })
-  ipcMain.handle(IPC.TtsPlay, (_event, text: string) => playTts(typeof text === 'string' ? text : '', getSettings, providerFetch))
+  ipcMain.handle(IPC.TtsPlay, (_event, text: string) =>
+    playTts(typeof text === 'string' ? text : '', getSettings, providerFetch, ttsFetchOptions)
+  )
   ipcMain.handle(IPC.TtsStopPlayback, () => stopTtsPlayback())
 
   ipcMain.handle(IPC.AiStream, async (event, request: AiStreamRequest) => {

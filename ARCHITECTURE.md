@@ -81,9 +81,9 @@ graph TD
 
 ## 5. 外部依赖与集成点
 
-- **AI 服务商**：OpenAI-compatible（`/chat/completions` 流式）与 Anthropic；请求层统一采用 Node 原生 / undici 栈（挂接全局 dispatcher，配置 64 连接池、15s 连接超时与 30s Headers Timeout），零 Chromium 跨进程 IPC 缓冲，支持 `[DONE]` 毫秒级流终止与指数退避重试；渲染器仍通过 Chromium 代理。
+- **AI 服务商**：OpenAI-compatible（`/chat/completions` 流式）与 Anthropic；请求层统一采用 Node 原生 / undici 栈（挂接全局 dispatcher，配置 64 连接池、15s 连接超时与 30s Headers Timeout；系统代理模式在请求前按 5s 节流动态刷新全局 dispatcher 以感知后启动/切换的代理），零 Chromium 跨进程 IPC 缓冲，支持 `[DONE]` 毫秒级流终止与指数退避重试；渲染器仍通过 Chromium 代理。
 - **渲染视图与实时预览**：代码块采用 highlight.js 高亮与自适应高度折叠，HTML/SVG 支持无缝切入独立沙箱 iframe 实时预览与全屏覆盖，采用虚拟隐藏与 DOM 缓存杜绝 RenderFrame 重建卡顿；预览帧为 opaque origin（刻意不授予 `allow-same-origin`，srcdoc 继承父源后能经 `window.parent` 拿到 contextBridge）。
-- **翻译/词典/TTS 上游**：均为 Web API，各自需要签名或固定请求头；Edge TTS 补充请求头防盗链绕过，小米 MiMo TTS 走 OpenAI 兼容聊天补全端点合成音频；有道 dictvoice 音频有防盗链，经主进程代理换 data URL。
+- **翻译/词典/TTS 上游**：均为 Web API，各自需要签名或固定请求头；Edge TTS 补充请求头防盗链绕过，小米 MiMo TTS 走 OpenAI 兼容聊天补全端点合成音频，遇到连接重置（如 `ECONNRESET`）时强制刷新系统代理并回退至 Chromium `net.fetch` 重试一次且在提示中透出底层错误码；有道 dictvoice 音频有防盗链，经主进程代理换 data URL。
 - **MCP**：`@modelcontextprotocol/sdk` 懒加载（首次连接才 import），自动向 stdio 子进程与远程 MCP 注入系统/应用网络代理、清洗嵌套 `cmd /c` 与补充 `-y` 参数、实时捕获 stderr 管道排查日志，并支持行内配置可视化修改与热重载；读取工具列表时缓存 `annotations.readOnlyHint` 供只读并发调度，同时将搜索类 MCP 的 `query` 与执行类参数隔离以消除误拦截。工具注册时对 sanitize 后重名的工具名加 `__N` 后缀，调用不会误路由到先连接的 server。
 - **聊天持久化**：分片存储——`chat-topics/<topicId>.json` 每话题一文件 + `index.json` 记侧栏顺序。启动时 `chat:load-topic-summaries` 只返回元数据（标题、时间、置顶、session 等，`turns` 为空），打开话题时再通过 `chat:load-topic` 读取该分片正文；渲染端只保留最近 8 个已加载话题（活动/运行中的话题不淘汰）。保存通过 `chat:save-topic-changes` 只传「新顺序 + 已加载/变更话题正文」，主进程按 baseDir 维护串行队列（同 id 后到覆盖、旧全量快照优先替换基线），只重写变更分片与索引（tmp+rename 原子落盘）；重命名/置顶/自动命名走 `chat:update-topic-meta`，只改元数据、不搬运正文。分片布局未就绪或新顺序缺少正文时返回 `needsFull`，仅在全部正文都在内存时回退全量保存；旧版单文件 `chat-topics.json` 仍按原逻辑迁移并退役为 `.bak`。
 

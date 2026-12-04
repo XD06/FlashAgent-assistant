@@ -1,6 +1,6 @@
 import { BrowserWindow } from 'electron'
 import type { AppSettings } from '@shared/types'
-import { synthesizeSpeech } from './translate/tts'
+import { describeFetchError, synthesizeSpeech, type TtsFetchOptions } from './translate/tts'
 import { showResultToast } from './toast'
 import type { ProviderFetch } from './ai/OpenAICompatibleClient'
 
@@ -35,10 +35,21 @@ export function destroyTtsPlayer(): void {
 }
 
 /** Synthesize and play the text. Resolves true when playback started. */
-export async function playTts(text: string, getSettings: () => AppSettings, fetchImpl: ProviderFetch): Promise<boolean> {
+export async function playTts(
+  text: string,
+  getSettings: () => AppSettings,
+  fetchImpl: ProviderFetch,
+  ttsOptions?: TtsFetchOptions
+): Promise<boolean> {
   const isZh = getSettings().language === 'zh-CN'
   try {
-    const dataUrl = await synthesizeSpeech(text, getSettings().tts, fetchImpl, AbortSignal.timeout(TTS_TIMEOUT_MS))
+    const dataUrl = await synthesizeSpeech(
+      text,
+      getSettings().tts,
+      fetchImpl,
+      AbortSignal.timeout(TTS_TIMEOUT_MS),
+      ttsOptions
+    )
     const win = getPlayer()
     return await win.webContents.executeJavaScript(
       `(function () {
@@ -49,7 +60,7 @@ export async function playTts(text: string, getSettings: () => AppSettings, fetc
       })()`
     )
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const message = describeFetchError(error)
     showResultToast(
       isZh ? '语音合成失败' : 'Speech failed',
       isZh
