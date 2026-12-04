@@ -22,6 +22,7 @@ import type {
   TopicSaveResult,
   TopicSummariesResult,
   TranslateChunkPayload,
+  TranslateRunRequest,
   VocabEntry
 } from '@shared/types'
 
@@ -141,9 +142,17 @@ const api = {
   },
   translate: {
     /** Kick off all enabled services; results arrive via onChunk per service. */
-    run: (request: { requestId: string; text: string; from: string; to: string }): Promise<void> =>
+    run: (request: TranslateRunRequest): Promise<void> =>
       ipcRenderer.invoke(IPC.TranslateRun, request),
     abort: (requestId: string): Promise<void> => ipcRenderer.invoke(IPC.TranslateAbort, requestId),
+    getInitialText: (): string | null => ipcRenderer.sendSync(IPC.TranslateGetInitialText) ?? null,
+    onSetText: (callback: (text: string) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, text: string) => callback(text)
+      ipcRenderer.on(IPC.TranslateSetText, listener)
+      return () => {
+        ipcRenderer.off(IPC.TranslateSetText, listener)
+      }
+    },
     /** Fetch Youdao dictvoice audio via main (upstream blocks direct
      * hotlinking) — resolves to a data URL for `new Audio()`. */
     youdaoAudio: (url: string): Promise<string> => ipcRenderer.invoke(IPC.YoudaoAudio, url),
@@ -252,7 +261,7 @@ const api = {
       height: number
       viewportWidth: number
       viewportHeight: number
-      action: 'explain' | 'save' | 'copy' | 'pin' | 'ocr'
+      action: 'explain' | 'save' | 'copy' | 'pin' | 'ocr' | 'translate'
       imageDataUrl?: string
     }): Promise<void> => ipcRenderer.invoke(IPC.ScreenshotOverlayConfirm, payload),
     overlayCancel: (): Promise<void> => ipcRenderer.invoke(IPC.ScreenshotOverlayCancel),

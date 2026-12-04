@@ -47,6 +47,8 @@ export const IPC = {
 
   TranslateRun: 'translate:run',
   TranslateAbort: 'translate:abort',
+  TranslateSetText: 'translate:set-text',
+  TranslateGetInitialText: 'translate:get-initial-text',
   YoudaoAudio: 'translate:youdao-audio',
   TranslateChunk: 'translate:chunk',
 

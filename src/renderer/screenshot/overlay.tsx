@@ -26,7 +26,7 @@ interface Point {
   y: number
 }
 
-type OverlayAction = 'explain' | 'save' | 'copy' | 'pin' | 'ocr'
+type OverlayAction = 'explain' | 'save' | 'copy' | 'pin' | 'ocr' | 'translate'
 type Tool = 'select' | 'pen' | 'arrow'
 type HandleDir = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se'
 
@@ -202,6 +202,7 @@ function OverlayApp(): React.JSX.Element | null {
     save: isZh ? '保存' : 'Save',
     copy: isZh ? '复制' : 'Copy',
     ocr: isZh ? '识别文字' : 'Copy text',
+    translate: isZh ? '截图翻译' : 'Translate',
     explain: isZh ? 'AI 识图' : 'AI Explain',
     pen: isZh ? '画笔' : 'Pen',
     arrow: isZh ? '箭头' : 'Arrow',
@@ -443,7 +444,10 @@ function OverlayApp(): React.JSX.Element | null {
     const belowSpace = viewport.height - (rect.y + rect.height)
     const showBelow = belowSpace >= TOOLBAR_H + PAD
     const top = showBelow ? rect.y + rect.height + PAD : Math.max(PAD, rect.y - TOOLBAR_H - PAD)
-    const right = Math.max(PAD, viewport.width - (rect.x + rect.width))
+    const right = Math.min(
+      Math.max(PAD, viewport.width - (rect.x + rect.width)),
+      Math.max(PAD, viewport.width - 420)
+    )
     return { top, right }
   })()
 
@@ -609,60 +613,67 @@ function OverlayApp(): React.JSX.Element | null {
             e.stopPropagation()
             e.preventDefault()
           }}>
-          <button className="toolbar-button" onClick={cancel} title={labels.cancel}>
-            <Icon name="x" />
-          </button>
-          <span className="screenshot-overlay__palette-sep" />
           <button
             className={`toolbar-button${tool === 'pen' ? ' toolbar-button--active' : ''}`}
             onClick={() => setTool((t) => (t === 'pen' ? 'select' : 'pen'))}
             title={labels.pen}>
-            <Icon name="pencil" />
+            <Icon name="pencil" size={15} strokeWidth={1.7} />
           </button>
           <button
             className={`toolbar-button${tool === 'arrow' ? ' toolbar-button--active' : ''}`}
             onClick={() => setTool((t) => (t === 'arrow' ? 'select' : 'arrow'))}
             title={labels.arrow}>
-            <Icon name="arrow-up-right" />
+            <Icon name="arrow-up-right" size={15} strokeWidth={1.7} />
           </button>
           <button
             className="toolbar-button"
             onClick={() => setAnnotations((cur) => cur.slice(0, -1))}
             disabled={annotations.length === 0}
             title={labels.undo}>
-            <Icon name="undo-2" />
+            <Icon name="undo-2" size={15} strokeWidth={1.7} />
           </button>
           <span className="screenshot-overlay__palette-sep" />
           <button
             className="toolbar-button"
             onClick={() => void confirm(committed, 'pin')}
             title={labels.pin}>
-            <Icon name="pin" />
+            <Icon name="pin" size={15} strokeWidth={1.7} />
           </button>
           <button
             className="toolbar-button"
             onClick={() => void confirm(committed, 'save')}
             title={labels.save}>
-            <Icon name="download" />
+            <Icon name="download" size={15} strokeWidth={1.7} />
           </button>
           <button
             className="toolbar-button"
             onClick={() => void confirm(committed, 'copy')}
             title={labels.copy}>
-            <Icon name="copy" />
+            <Icon name="copy" size={15} strokeWidth={1.7} />
           </button>
+          <span className="screenshot-overlay__palette-sep" />
           <button
             className="toolbar-button"
             onClick={() => void confirm(committed, 'ocr')}
             title={labels.ocr}>
-            <Icon name="scan-text" />
+            <Icon name="scan-text" size={15} strokeWidth={1.7} />
+          </button>
+          <button
+            className="toolbar-button"
+            onClick={() => void confirm(committed, 'translate')}
+            title={labels.translate}>
+            <Icon name="languages" size={15} strokeWidth={1.7} />
           </button>
           <button
             className="toolbar-button toolbar-button--primary"
             onClick={() => void confirm(committed, 'explain')}
             title={labels.explain}>
-            <Icon name="sparkles" />
+            <Icon name="sparkles" size={15} strokeWidth={1.7} />
             <span>{labels.explain}</span>
+          </button>
+          <span className="screenshot-overlay__palette-sep" />
+          <button className="toolbar-button toolbar-button--close" onClick={cancel} title={labels.cancel}>
+            <Icon name="x" size={15} strokeWidth={1.7} />
           </button>
         </div>
       )}

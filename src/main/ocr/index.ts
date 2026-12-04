@@ -51,6 +51,28 @@ export async function destroyOcr(): Promise<void> {
   await destroyPaddleOcr()
 }
 
+function reportOcrError(error: unknown, settings: AppSettings): void {
+  const isZh = settings.language === 'zh-CN'
+  if (error instanceof EngineNotInstalledError) {
+    showResultToast(
+      isZh ? '高精度OCR未安装' : 'OCR engine missing',
+      isZh
+        ? '请在 设置 → 功能模型 中下载高精度OCR引擎'
+        : 'Download the high-accuracy OCR engine in Settings → Feature models first',
+      'error'
+    )
+    return
+  }
+  const message = error instanceof Error ? error.message : String(error)
+  const hint =
+    resolveEngine(settings) === 'paddle'
+      ? isZh
+        ? `${message}（首次使用需下载模型，请检查网络或代理）`
+        : `${message} (first use downloads models — check network or proxy)`
+      : message
+  showResultToast(isZh ? '文字识别失败' : 'OCR failed', hint, 'error')
+}
+
 /** Recognize the image and copy the text to the clipboard, confirming via a
  * system notification (the overlay is gone by the time this runs). */
 export async function recognizeAndCopy(dataUrl: string, settings: AppSettings): Promise<void> {
@@ -76,24 +98,25 @@ export async function recognizeAndCopy(dataUrl: string, settings: AppSettings): 
       'ok'
     )
   } catch (error) {
-    if (error instanceof EngineNotInstalledError) {
-      showResultToast(
-        isZh ? '高精度OCR未安装' : 'OCR engine missing',
-        isZh
-          ? '请在 设置 → 功能模型 中下载高精度OCR引擎'
-          : 'Download the high-accuracy OCR engine in Settings → Feature models first',
-        'error'
-      )
-      return
+    reportOcrError(error, settings)
+  }
+}
+
+/** Recognize text from a screenshot region for direct quick-translation
+ * without mutating the system clipboard. */
+export async function recognizeForTranslate(dataUrl: string, settings: AppSettings): Promise<string | null> {
+  const isZh = settings.language === 'zh-CN'
+  try {
+    const result = await recognizeDataUrl(dataUrl, settings)
+    const trimmed = result.text.trim()
+    if (!trimmed) {
+      showResultToast(isZh ? '文字识别' : 'OCR', isZh ? '未识别到文字' : 'No text recognized', 'error')
+      return null
     }
-    const message = error instanceof Error ? error.message : String(error)
-    const hint =
-      resolveEngine(settings) === 'paddle'
-        ? isZh
-          ? `${message}（首次使用需下载模型，请检查网络或代理）`
-          : `${message} (first use downloads models — check network or proxy)`
-        : message
-    showResultToast(isZh ? '文字识别失败' : 'OCR failed', hint, 'error')
+    return trimmed
+  } catch (error) {
+    reportOcrError(error, settings)
+    return null
   }
 }
 

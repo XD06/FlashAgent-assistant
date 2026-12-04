@@ -14,7 +14,7 @@ import { IPC } from '@shared/ipc'
 import type { AppSettings } from '@shared/types'
 import { isMac } from './platform'
 import { captureDisplay } from './capture'
-import { recognizeAndCopy } from './ocr'
+import { recognizeAndCopy, recognizeForTranslate } from './ocr'
 import { applyPngDpi } from './pngDpi'
 import { encodeVisionImage } from './visionImage'
 
@@ -30,7 +30,7 @@ export interface OverlayInitPayload {
   imageHeight: number
 }
 
-export type OverlayAction = 'explain' | 'save' | 'copy' | 'pin' | 'ocr'
+export type OverlayAction = 'explain' | 'save' | 'copy' | 'pin' | 'ocr' | 'translate'
 
 export interface OverlayConfirmPayload {
   displayId: number
@@ -80,7 +80,9 @@ export class ScreenshotService {
     private rendererDir: string,
     private windowIcon: Electron.NativeImage,
     /** Route AI vision into the shared action window (avoids a third React process). */
-    private onExplainImage: (imageDataUrl: string) => void = () => undefined
+    private onExplainImage: (imageDataUrl: string) => void = () => undefined,
+    /** Route screenshot OCR text directly into the quick-translate window. */
+    private onTranslateText: (text: string) => void = () => undefined
   ) {}
 
   registerIpc(): void {
@@ -282,6 +284,11 @@ export class ScreenshotService {
         // Offline OCR runs in-process; the engine lazy-loads on first use and
         // recycles after idle (see src/main/ocr).
         void recognizeAndCopy(dataUrl, this.getSettings())
+        return
+      case 'translate':
+        void recognizeForTranslate(dataUrl, this.getSettings()).then((text) => {
+          if (text) this.onTranslateText(text)
+        })
         return
       case 'explain':
       default:

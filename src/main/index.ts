@@ -179,7 +179,8 @@ const screenshotService = new ScreenshotService(
       selectedText: '',
       images: [imageDataUrl]
     })
-  }
+  },
+  (text) => openTranslateWindow(text)
 )
 
 const WIN_TRAY_SIZES = [16, 18, 20, 24, 28, 32, 36, 40, 48] as const
@@ -580,7 +581,10 @@ function scheduleTranslateIdleDestroy(win: BrowserWindow): void {
   translateIdleTimers.set(win, timer)
 }
 
-function openTranslateWindow(): void {
+const pendingTranslateText = new Map<number, string>()
+
+function openTranslateWindow(initialText?: string): void {
+  const text = initialText?.trim() || ''
   const candidates = Array.from(translateWindows)
     .filter((win) => !win.isDestroyed())
     .map((win) => ({
@@ -590,11 +594,21 @@ function openTranslateWindow(): void {
     }))
   const existing = pickReusableSubWindow(candidates)
   if (existing) {
-    if (pendingInitialReveal.has(existing)) return
+    if (pendingInitialReveal.has(existing)) {
+      if (text) pendingTranslateText.set(existing.webContents.id, text)
+      return
+    }
     cancelTranslateIdleDestroy(existing)
     if (existing.isMinimized()) existing.restore()
     if (!existing.isVisible()) {
       existing.setAlwaysOnTop(!!getSettings().autoPin)
+    }
+    if (text) {
+      if (existing.webContents.isLoadingMainFrame()) {
+        pendingTranslateText.set(existing.webContents.id, text)
+      } else {
+        existing.webContents.send(IPC.TranslateSetText, text)
+      }
     }
     existing.show()
     existing.focus()
@@ -642,6 +656,10 @@ function openTranslateWindow(): void {
     }
   })
   translateWindows.add(win)
+  const wcId = win.webContents.id
+  if (text) {
+    pendingTranslateText.set(wcId, text)
+  }
   // Height is content-driven (the renderer reports it via WindowAdjustHeight);
   // only the width is a user preference worth remembering.
   const saveBounds = (): void => {
@@ -671,6 +689,7 @@ function openTranslateWindow(): void {
   })
   win.on('closed', () => {
     cancelTranslateIdleDestroy(win)
+    pendingTranslateText.delete(wcId)
     translateWindows.delete(win)
   })
   let resizeTimer: ReturnType<typeof setTimeout> | null = null
@@ -925,11 +944,39 @@ function readSystemAccentColor(): string {
   }
 }
 
+async function pickDirectoryDialog(sender: Electron.WebContents): Promise<string | null> {
+  const win = BrowserWindow.fromWebContents(sender)
+  const options = { properties: ['openDirectory' as const, 'dontAddToRecent' as const] }
+  if (isWin) {
+    // Passing a frameless transparent BrowserWindow (chat/action) as the modal
+    // owner on Windows causes COM IFileOpenDialog + Shell extensions to stall
+    // and trigger "(未响应)" freezes. Open unowned and temporarily drop topmost.
+    const wasAlwaysOnTop = !!win && !win.isDestroyed() && win.isAlwaysOnTop()
+    if (wasAlwaysOnTop) win.setAlwaysOnTop(false)
+    try {
+      const result = await dialog.showOpenDialog(options)
+      return result.canceled ? null : (result.filePaths[0] ?? null)
+    } finally {
+      if (win && !win.isDestroyed()) {
+        if (wasAlwaysOnTop) win.setAlwaysOnTop(true)
+        win.focus()
+      }
+    }
+  }
+  const result = win && !win.isDestroyed() ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+  return result.canceled ? null : (result.filePaths[0] ?? null)
+}
+
 function registerIpc(): void {
   selectionService.registerIpc()
   screenshotService.registerIpc()
   registerOcrIpc()
   registerTranslateIpc(providerFetch, ttsFetchOptions)
+  ipcMain.on(IPC.TranslateGetInitialText, (event) => {
+    const text = pendingTranslateText.get(event.sender.id) ?? null
+    pendingTranslateText.delete(event.sender.id)
+    event.returnValue = text
+  })
   initVocabulary(app.getPath('userData'))
   registerVocabularyIpc()
 
@@ -1029,11 +1076,8 @@ function registerIpc(): void {
   // Reuse an existing folder as a skill in place — validated (must contain a
   // parseable SKILL.md), then linked by path in settings. Nothing is copied.
   ipcMain.handle(IPC.ExtLinkSkillDir, async (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender)
-    const options = { properties: ['openDirectory' as const] }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    if (result.canceled || !result.filePaths[0]) return null
-    const dir = result.filePaths[0]
+    const dir = await pickDirectoryDialog(event.sender)
+    if (!dir) return null
     const meta = await readSkillMeta(dir)
     if (!meta) return { ok: false as const, error: 'no-skill-md' }
     const settings = getSettings()
@@ -1583,12 +1627,7 @@ function registerIpc(): void {
     return false
   })
 
-  ipcMain.handle(IPC.AgentPickWorkingDir, async (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender)
-    const options = { properties: ['openDirectory' as const] }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    return result.canceled ? null : (result.filePaths[0] ?? null)
-  })
+  ipcMain.handle(IPC.AgentPickWorkingDir, (event) => pickDirectoryDialog(event.sender))
   ipcMain.handle(IPC.AgentApproveTool, (event, callId: string, approved: boolean, alwaysAllow?: boolean) => {
     if (typeof callId !== 'string') return false
     // Approvals may only come from the window that owns the paused stream —

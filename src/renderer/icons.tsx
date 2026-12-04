@@ -704,8 +704,18 @@ function NewTopic({ size = 16, strokeWidth = 1.75 }: IconProps) {
   )
 }
 
-export function Icon({ name, size = 16, filled = false }: { name: string; size?: number; filled?: boolean }) {
+export function Icon({
+  name,
+  size = 16,
+  strokeWidth = 1.8,
+  filled = false
+}: {
+  name: string
+  size?: number
+  strokeWidth?: number
+  filled?: boolean
+}) {
   const Component = icons[name] ?? Sparkles
   // 1.8 stroke on the 24px grid matches FlClash's rounded geometric Glyph proportions.
-  return <Component size={size} strokeWidth={1.8} filled={filled} />
+  return <Component size={size} strokeWidth={strokeWidth} filled={filled} />
 }
