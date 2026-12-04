@@ -76,6 +76,51 @@ describe('translate settings normalization', () => {
     })
     expect(merged.translate.services).toEqual([{ id: 'microsoft', enabled: true }])
   })
+
+  it('preserves built-in ai translate service and advanced AI options across merge/normalize', () => {
+    const merged = mergeSettings(defaultSettings, {
+      translate: {
+        ...defaultSettings.translate,
+        services: [...defaultSettings.translate.services, { id: 'ai', enabled: true }],
+        aiProviderTemplateId: 'tpl-deepseek',
+        aiModel: ' deepseek-v4.1-flash-sg ',
+        aiReasoning: 'medium',
+        aiTemperature: 0.35,
+        aiPromptTemplate: 'Translate to {{to}}:\n{{text}}'
+      }
+    })
+    expect(merged.translate.services.some((s) => s.id === 'ai' && s.enabled)).toBe(true)
+    expect(merged.translate.aiProviderTemplateId).toBe('tpl-deepseek')
+    expect(merged.translate.aiModel).toBe('deepseek-v4.1-flash-sg')
+    expect(merged.translate.aiReasoning).toBe('medium')
+    expect(merged.translate.aiTemperature).toBe(0.35)
+    expect(merged.translate.aiPromptTemplate).toBe('Translate to {{to}}:\n{{text}}')
+
+    const clamped = normalizeSettings({
+      translate: {
+        services: [{ id: 'ai', enabled: true }],
+        aiProviderTemplateId: 99 as never,
+        aiModel: 123 as never,
+        aiReasoning: 'extreme' as never,
+        aiTemperature: 5,
+        aiPromptTemplate: null as never
+      } as never
+    })
+    expect(clamped.translate.services).toEqual([{ id: 'ai', enabled: true }])
+    expect(clamped.translate.aiProviderTemplateId).toBe('')
+    expect(clamped.translate.aiModel).toBe('')
+    expect(clamped.translate.aiReasoning).toBe('off')
+    expect(clamped.translate.aiTemperature).toBe(2)
+    expect(clamped.translate.aiPromptTemplate).toBe('')
+
+    const unsetTemp = normalizeSettings({
+      translate: {
+        services: [{ id: 'ai', enabled: true }],
+        aiTemperature: Number.NaN
+      } as never
+    })
+    expect(unsetTemp.translate.aiTemperature).toBeUndefined()
+  })
 })
 
 describe('selection actions', () => {

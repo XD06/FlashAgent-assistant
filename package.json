@@ -59,6 +59,7 @@
     "undici": "^6.28.0"
   },
   "devDependencies": {
+    "@lobehub/icons-static-svg": "^1.107.0",
     "@types/node": "^22.10.2",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",

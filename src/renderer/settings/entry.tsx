@@ -4,9 +4,10 @@ import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { useSettings } from '../useSettings'
 import { Icon } from '../icons'
+import { TranslateServiceIcon } from '../brandIcons'
 import { defaultActions, defaultPrimaryColor, defaultPrimaryColors } from '@shared/defaults'
 import { hexToRgb, normalizeHexColor, rgbToTone } from '@shared/theme'
-import { TRANSLATE_SERVICE_IDS } from '@shared/translate'
+import { DEFAULT_AI_TRANSLATE_PROMPT, TRANSLATE_SERVICE_IDS } from '@shared/translate'
 import { useSystemAccentColor, useThemeMode } from '../useThemeMode'
 import { useAppearance } from '../useAppearance'
 import { getActionLabel, getTranslator } from '../i18n'
@@ -1019,6 +1020,7 @@ function SettingsApp() {
   const [proxyStatus, setProxyStatus] = React.useState<string | null>(null)
   const [ocrEngine, setOcrEngine] = React.useState<OcrEngineStatusPayload | null>(null)
   const [ocrEngineError, setOcrEngineError] = React.useState<string | null>(null)
+  const [aiTranslateExpanded, setAiTranslateExpanded] = React.useState(false)
   const [mainHost, setMainHost] = React.useState<HTMLDivElement | null>(null)
   const t = getTranslator(settings.language)
   useThemeMode(settings)
@@ -1749,6 +1751,8 @@ function SettingsApp() {
             return t('serviceYandex')
           case 'deeplx':
             return t('serviceDeeplx')
+          case 'ai':
+            return t('serviceAi')
         }
       }
       const voiceChoices = TTS_VOICE_CHOICES.some((choice) => choice.value === settings.tts.voice)
@@ -1758,47 +1762,211 @@ function SettingsApp() {
         ? MIMO_VOICE_CHOICES
         : [{ value: settings.tts.mimoVoice, labelKey: '' }, ...MIMO_VOICE_CHOICES]
 
+      const activeTemplate =
+        settings.providerTemplates.find((tpl) => tpl.id === settings.activeProviderTemplateId) ??
+        settings.providerTemplates[0]
+      const aiTemplate =
+        (settings.translate.aiProviderTemplateId
+          ? settings.providerTemplates.find((tpl) => tpl.id === settings.translate.aiProviderTemplateId)
+          : undefined) ?? activeTemplate
+      const aiEffectiveTemplateId = aiTemplate?.id ?? settings.activeProviderTemplateId
+      const aiEffectiveModel = settings.translate.aiModel?.trim() || aiTemplate?.provider.model || ''
+      const aiFetchedModels = modelsByTemplate[aiEffectiveTemplateId] ?? []
+      const aiListing = busyTemplate?.id === aiEffectiveTemplateId && busyTemplate.kind === 'list'
+      const aiStatus = statusByTemplate[aiEffectiveTemplateId]
+
       return (
         <div className="settings-stack settings-stack--translate">
           <SettingSection title={t('translateGroup')}>
             <div className="group-hint">{t('translateServicesHint')}</div>
             <div className="translate-service-list">
-              {settings.translate.services.map((service, index) => (
-                <div className="translate-service-row" key={service.id}>
-                  <span className="setting-title">{translateServiceName(service.id)}</span>
-                  <div className="translate-service-row-tools">
-                    <button
-                      className="inline-icon-button"
-                      type="button"
-                      title={t('moveUp')}
-                      onClick={() => moveTranslateService(service.id, -1)}
-                      disabled={index === 0}>
-                      <Icon name="arrow-up" size={13} />
-                    </button>
-                    <button
-                      className="inline-icon-button"
-                      type="button"
-                      title={t('moveDown')}
-                      onClick={() => moveTranslateService(service.id, 1)}
-                      disabled={index === settings.translate.services.length - 1}>
-                      <Icon name="arrow-down" size={13} />
-                    </button>
-                    <button
-                      className="inline-icon-button danger"
-                      type="button"
-                      title={t('removeService')}
-                      aria-label={t('removeService')}
-                      onClick={() => removeTranslateService(service.id)}>
-                      <Icon name="trash-2" size={14} />
-                    </button>
-                    <Toggle
-                      checked={service.enabled}
-                      label={translateServiceName(service.id)}
-                      onChange={(enabled) => toggleTranslateService(service.id, enabled)}
-                    />
+              {settings.translate.services.map((service, index) => {
+                const isAi = service.id === 'ai'
+                const aiCustomPrompt = !!settings.translate.aiPromptTemplate?.trim()
+                return (
+                  <div
+                    className={
+                      isAi && aiTranslateExpanded
+                        ? 'translate-service-item translate-service-item--expanded'
+                        : 'translate-service-item'
+                    }
+                    key={service.id}>
+                    <div className="translate-service-row">
+                      <span className="translate-service-row__title">
+                        <TranslateServiceIcon
+                          serviceId={service.id}
+                          model={isAi ? aiEffectiveModel : undefined}
+                          providerName={isAi ? aiTemplate?.name : undefined}
+                          baseUrl={isAi ? aiTemplate?.provider.baseUrl : undefined}
+                          apiType={isAi ? aiTemplate?.provider.apiType : undefined}
+                          size={16}
+                        />
+                        <span className="setting-title">{translateServiceName(service.id)}</span>
+                        {isAi && aiEffectiveModel && (
+                          <span className="translate-service-row__badge" title={aiEffectiveModel}>
+                            {aiEffectiveModel}
+                          </span>
+                        )}
+                      </span>
+                      <div className="translate-service-row-tools">
+                        {isAi && (
+                          <button
+                            className="prompt-edit-button"
+                            type="button"
+                            onClick={() => setAiTranslateExpanded((value) => !value)}>
+                            {aiTranslateExpanded ? t('aiTranslateHideConfig') : t('aiTranslateConfigure')}
+                          </button>
+                        )}
+                        <button
+                          className="inline-icon-button"
+                          type="button"
+                          title={t('moveUp')}
+                          onClick={() => moveTranslateService(service.id, -1)}
+                          disabled={index === 0}>
+                          <Icon name="arrow-up" size={13} />
+                        </button>
+                        <button
+                          className="inline-icon-button"
+                          type="button"
+                          title={t('moveDown')}
+                          onClick={() => moveTranslateService(service.id, 1)}
+                          disabled={index === settings.translate.services.length - 1}>
+                          <Icon name="arrow-down" size={13} />
+                        </button>
+                        <button
+                          className="inline-icon-button danger"
+                          type="button"
+                          title={t('removeService')}
+                          aria-label={t('removeService')}
+                          onClick={() => removeTranslateService(service.id)}>
+                          <Icon name="trash-2" size={14} />
+                        </button>
+                        <Toggle
+                          checked={service.enabled}
+                          label={translateServiceName(service.id)}
+                          onChange={(enabled) => toggleTranslateService(service.id, enabled)}
+                        />
+                      </div>
+                    </div>
+                    {isAi && aiTranslateExpanded && (
+                      <div className="prompt-template-editor translate-ai-config">
+                        <div className="action-ai-options">
+                          <label className="field">
+                            <span>{t('aiTranslateProvider')}</span>
+                            <select
+                              value={settings.translate.aiProviderTemplateId ?? ''}
+                              onChange={(event) => updateTranslate({ aiProviderTemplateId: event.target.value })}>
+                              <option value="">{t('actionProviderDefault')}</option>
+                              {settings.providerTemplates.map((template) => (
+                                <option key={template.id} value={template.id}>
+                                  {template.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="field">
+                            <div className="field-header">
+                              <span>{t('aiTranslateModel')}</span>
+                              <button
+                                className="inline-action-button"
+                                type="button"
+                                onClick={() => fetchModelsFor(aiEffectiveTemplateId)}
+                                disabled={busyTemplate !== null || !aiEffectiveTemplateId}>
+                                {aiListing ? t('modelListLoading') : t('fetchModels')}
+                              </button>
+                            </div>
+                            <SettingInput
+                              value={settings.translate.aiModel ?? ''}
+                              placeholder={t('aiTranslateModelPlaceholder')}
+                              onChange={(aiModel) => updateTranslate({ aiModel: aiModel.trim() })}
+                            />
+                          </label>
+                          {aiFetchedModels.length > 0 && (
+                            <label className="field field--wide">
+                              <span>{t('modelList')}</span>
+                              <select
+                                value={settings.translate.aiModel?.trim() || aiEffectiveModel}
+                                onChange={(event) => updateTranslate({ aiModel: event.target.value })}>
+                                <option value={settings.translate.aiModel?.trim() || aiEffectiveModel}>
+                                  {settings.translate.aiModel?.trim() || aiEffectiveModel || t('modelSelectPlaceholder')}
+                                </option>
+                                {aiFetchedModels
+                                  .filter((model) => model !== (settings.translate.aiModel?.trim() || aiEffectiveModel))
+                                  .map((model) => (
+                                    <option key={model} value={model}>
+                                      {model}
+                                    </option>
+                                  ))}
+                              </select>
+                            </label>
+                          )}
+                          {aiStatus && <div className="model-status field--wide">{aiStatus}</div>}
+                          <div className="field field--wide">
+                            <span>{t('actionReasoning')}</span>
+                            <SegmentedControl<ReasoningMode>
+                              value={settings.translate.aiReasoning ?? 'off'}
+                              ariaLabel={t('actionReasoning')}
+                              size="sm"
+                              fill
+                              options={[
+                                { value: 'off', label: t('reasoningOff'), title: t('reasoningOff') },
+                                { value: 'on', label: t('reasoningOn'), title: t('reasoningOn') },
+                                { value: 'low', label: t('reasoningLow'), title: t('reasoningLow') },
+                                { value: 'medium', label: t('reasoningMedium'), title: t('reasoningMedium') },
+                                { value: 'high', label: t('reasoningHigh'), title: t('reasoningHigh') }
+                              ]}
+                              onChange={(aiReasoning) => updateTranslate({ aiReasoning })}
+                            />
+                          </div>
+                          <label className="field field--wide">
+                            <span>{t('aiTranslateTemperature')}</span>
+                            <SettingInput
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              max="2"
+                              value={settings.translate.aiTemperature != null ? String(settings.translate.aiTemperature) : ''}
+                              placeholder={t('aiTranslateTemperaturePlaceholder')}
+                              onChange={(val) => {
+                                const trimmed = val.trim()
+                                if (!trimmed) {
+                                  updateTranslate({ aiTemperature: undefined })
+                                  return
+                                }
+                                const parsed = Number(trimmed)
+                                if (Number.isFinite(parsed)) {
+                                  updateTranslate({ aiTemperature: Math.round(Math.min(2, Math.max(0, parsed)) * 100) / 100 })
+                                }
+                              }}
+                            />
+                          </label>
+                        </div>
+                        <label className="field">
+                          <span>{t('aiTranslatePrompt')}</span>
+                          <SettingTextarea
+                            value={settings.translate.aiPromptTemplate ?? ''}
+                            placeholder={t('aiTranslatePromptPlaceholder')}
+                            onChange={(aiPromptTemplate) => updateTranslate({ aiPromptTemplate })}
+                          />
+                        </label>
+                        <div className="action-editor-footer">
+                          {aiCustomPrompt ? (
+                            <button type="button" onClick={() => updateTranslate({ aiPromptTemplate: '' })}>
+                              {t('aiTranslateResetPrompt')}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => updateTranslate({ aiPromptTemplate: DEFAULT_AI_TRANSLATE_PROMPT })}>
+                              {t('aiTranslateFillDefaultPrompt')}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
             <SettingRow title={t('deeplxEndpoint')} description={t('deeplxEndpointDesc')}>
               <SettingInput
@@ -1826,7 +1994,17 @@ function SettingsApp() {
                 <div className="translate-service-list--optional compact-matrix-2col">
                   {optional.map((id) => (
                     <div className="translate-service-row translate-service-row--optional" key={id}>
-                      <span className="setting-title">{translateServiceName(id)}</span>
+                      <span className="translate-service-row__title">
+                        <TranslateServiceIcon
+                          serviceId={id}
+                          model={id === 'ai' ? aiEffectiveModel : undefined}
+                          providerName={id === 'ai' ? aiTemplate?.name : undefined}
+                          baseUrl={id === 'ai' ? aiTemplate?.provider.baseUrl : undefined}
+                          apiType={id === 'ai' ? aiTemplate?.provider.apiType : undefined}
+                          size={15}
+                        />
+                        <span className="setting-title">{translateServiceName(id)}</span>
+                      </span>
                       <div className="translate-service-row-tools">
                         <button
                           type="button"

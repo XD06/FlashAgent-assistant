@@ -1,9 +1,11 @@
 import { ipcMain } from 'electron'
 import { IPC } from '@shared/ipc'
+import { resolveProvider } from '@shared/actions'
 import { isSingleWord } from '@shared/translate'
-import type { TranslateChunkPayload, TranslateRunRequest, TranslateServiceId } from '@shared/types'
+import type { ProviderSettings, TranslateChunkPayload, TranslateRunRequest, TranslateServiceId } from '@shared/types'
 import type { ProviderFetch } from '../ai/OpenAICompatibleClient'
 import { getSettings } from '../settingsStore'
+import { translateWithAi } from './ai'
 import { translateDeeplx } from './deeplx'
 import { lookupIcibaWord, translateIciba } from './iciba'
 import { lookupYoudaoWord } from './youdao'
@@ -14,6 +16,7 @@ import { translateYandex } from './yandex'
 import { addVocabulary, hasVocabulary, isEnglishWord } from '../vocabulary'
 
 const SERVICE_TIMEOUT_MS = 15_000
+const AI_TRANSLATE_TIMEOUT_MS = 90_000
 const TTS_TIMEOUT_MS = 30_000
 
 type ServiceResult = Omit<TranslateChunkPayload, 'requestId' | 'serviceId'>
@@ -24,10 +27,12 @@ async function runService(
   serviceId: TranslateServiceId,
   request: TranslateRunRequest,
   fetchImpl: ProviderFetch,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onDelta?: (deltaText: string, model?: string) => void
 ): Promise<ServiceResult> {
   const started = Date.now()
-  const timedSignal = AbortSignal.any([signal, AbortSignal.timeout(SERVICE_TIMEOUT_MS)])
+  const timeoutMs = serviceId === 'ai' ? AI_TRANSLATE_TIMEOUT_MS : SERVICE_TIMEOUT_MS
+  const timedSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
   const withElapsed = async (work: Promise<ServiceResult>): Promise<ServiceResult> => {
     const result = await work
     return { ...result, elapsedMs: Date.now() - started }
@@ -112,6 +117,34 @@ async function runService(
           text: r.text
         }))
       )
+    case 'ai': {
+      const settings = getSettings()
+      const templateId =
+        request.aiOverride?.providerTemplateId !== undefined
+          ? request.aiOverride.providerTemplateId
+          : settings.translate.aiProviderTemplateId
+      const baseProvider = resolveProvider(settings, templateId || undefined)
+      const modelOverride =
+        request.aiOverride !== undefined ? request.aiOverride.model?.trim() : settings.translate.aiModel?.trim()
+      const effectiveProvider: ProviderSettings = {
+        ...baseProvider,
+        model: modelOverride || baseProvider.model,
+        temperature: settings.translate.aiTemperature ?? baseProvider.temperature
+      }
+      return withElapsed(
+        translateWithAi(text, from, to, effectiveProvider, fetchImpl, timedSignal, {
+          language: settings.language,
+          reasoning: settings.translate.aiReasoning ?? 'off',
+          promptTemplate: settings.translate.aiPromptTemplate,
+          onDelta: (deltaText) => onDelta?.(deltaText, effectiveProvider.model)
+        }).then((r) => ({
+          state: 'done' as const,
+          text: r.text,
+          model: effectiveProvider.model,
+          detected: r.detected
+        }))
+      )
+    }
     default:
       // Stored settings may carry ids this build doesn't know (downgrade).
       throw new Error(`Unknown translate service: ${serviceId}`)
@@ -139,7 +172,12 @@ export function registerTranslateIpc(providerFetch: ProviderFetch, ttsOptions?: 
     const enabled = getSettings()
       .translate.services.filter((service) => service.enabled)
       .map((service) => service.id)
-    if (!enabled.length) return
+    const enabledSet = new Set(enabled)
+    const targetServices =
+      Array.isArray(request.serviceIds) && request.serviceIds.length > 0
+        ? [...new Set(request.serviceIds)].filter((id) => enabledSet.has(id))
+        : enabled
+    if (!targetServices.length) return
 
     const controllers = new Set<AbortController>()
     liveRequests.set(requestId, controllers)
@@ -165,10 +203,17 @@ export function registerTranslateIpc(providerFetch: ProviderFetch, ttsOptions?: 
         })
     }
 
-    for (const serviceId of enabled) {
+    for (const serviceId of targetServices) {
       const controller = new AbortController()
       controllers.add(controller)
-      settle(serviceId, controller, runService(serviceId, request, providerFetch, controller.signal))
+      const onDelta =
+        serviceId === 'ai'
+          ? (deltaText: string, model?: string): void => {
+              if (controller.signal.aborted) return
+              sendChunk({ requestId, serviceId, state: 'delta', text: deltaText, model })
+            }
+          : undefined
+      settle(serviceId, controller, runService(serviceId, request, providerFetch, controller.signal, onDelta))
     }
   })
 

@@ -141,7 +141,11 @@ export const defaultSettings: AppSettings = {
   translate: {
     services: defaultTranslateServices,
     deeplxEndpoint: 'https://ts.203065.xyz',
-    tencentClientKey: ''
+    tencentClientKey: '',
+    aiProviderTemplateId: '',
+    aiModel: '',
+    aiReasoning: 'off',
+    aiPromptTemplate: ''
   },
   tts: {
     service: 'openai',

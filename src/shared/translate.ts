@@ -11,7 +11,21 @@ export interface TranslateLanguage {
 
 /** All built-in quick-translate service ids (runtime mirror of the
  * TranslateServiceId union in types.ts — keep in sync). */
-export const TRANSLATE_SERVICE_IDS = ['microsoft', 'iciba', 'icibaDict', 'youdaoDict', 'tencent', 'yandex', 'deeplx'] as const
+export const TRANSLATE_SERVICE_IDS = [
+  'microsoft',
+  'iciba',
+  'icibaDict',
+  'youdaoDict',
+  'tencent',
+  'yandex',
+  'deeplx',
+  'ai'
+] as const
+
+/** Default prompt template for the built-in AI translation service.
+ * Supports {{to}}, {{from}}, and {{text}} placeholders. */
+export const DEFAULT_AI_TRANSLATE_PROMPT =
+  "You are a professional translator. Translate the user's text into {{to}}. Preserve line breaks, paragraph structure, tone, and technical terms. Return ONLY the translated text with no explanations, prefixes, or surrounding quotation marks.\n\n{{text}}"
 
 export const TRANSLATE_LANGUAGES: TranslateLanguage[] = [
   { code: 'auto', label: 'Auto', auto: true },
@@ -48,17 +62,46 @@ export function isSingleWord(text: string): boolean {
   return /\p{L}/u.test(trimmed)
 }
 
-/** Cheap script-based detection for the "识别为" chip when no service
- * reports one. Good enough for display; never used to pick codes. */
+function countMatches(sample: string, pattern: RegExp): number {
+  return sample.match(pattern)?.length ?? 0
+}
+
+/** Weighted dominant-script detection for quick-translate auto language routing
+ * and the "识别为" chip when no upstream service reports a detected language. */
 export function detectLanguageHeuristic(text: string): string {
-  const sample = text.slice(0, 400)
-  if (/[\u3040-\u30ff]/.test(sample)) return 'ja'
-  if (/[\uac00-\ud7af]/.test(sample)) return 'ko'
-  if (/[\u4e00-\u9fff]/.test(sample)) return 'zh'
-  if (/[\u0400-\u04ff]/.test(sample)) return 'ru'
-  if (/[\u0600-\u06ff]/.test(sample)) return 'ar'
-  if (/[\u0e00-\u0e7f]/.test(sample)) return 'th'
-  return 'en'
+  const sample = text.slice(0, 1200)
+  const kana = countMatches(sample, /[\u3040-\u309f\u30a0-\u30ff]/g)
+  const hangul = countMatches(sample, /[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/g)
+  const han = countMatches(sample, /[\u4e00-\u9fff\u3400-\u4dbf]/g)
+  const cyrillic = countMatches(sample, /[\u0400-\u04ff]/g)
+  const arabic = countMatches(sample, /[\u0600-\u06ff]/g)
+  const thai = countMatches(sample, /[\u0e00-\u0e7f]/g)
+  const latin = countMatches(sample, /[A-Za-z\u00c0-\u024f]/g)
+
+  const CJK_WEIGHT = 2.5
+  const jaScore = kana > 0 && (kana >= 2 || kana / Math.max(1, kana + han) >= 0.15) ? (kana + han) * CJK_WEIGHT : 0
+  const koScore = hangul > 0 && (hangul >= 2 || han === 0 || hangul >= han) ? (hangul + han * 0.5) * CJK_WEIGHT : 0
+  const zhScore = han > 0 && !(han === 1 && latin >= 6) ? han * CJK_WEIGHT : 0
+
+  const candidates: Array<[string, number]> = [
+    ['ja', jaScore],
+    ['ko', koScore],
+    ['zh', zhScore],
+    ['ru', cyrillic],
+    ['ar', arabic],
+    ['th', thai],
+    ['en', latin]
+  ]
+
+  let bestCode = 'en'
+  let bestScore = 0
+  for (const [code, score] of candidates) {
+    if (score > bestScore) {
+      bestScore = score
+      bestCode = code
+    }
+  }
+  return bestCode
 }
 
 /**

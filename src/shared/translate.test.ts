@@ -39,6 +39,19 @@ describe('detectLanguageHeuristic', () => {
   it('prefers kana over han for japanese', () => {
     expect(detectLanguageHeuristic('漢字のテスト')).toBe('ja')
   })
+
+  it('ignores stray OCR CJK noise in English text and decorative kana in Chinese text', () => {
+    const ocrEnglishWithStrayHan =
+      'Elizabeth "Pocahontas" Warren spent her life defrauding Educational Institutions (A NOW PROVEN 凵 (!)) and getting jobs.'
+    expect(detectLanguageHeuristic(ocrEnglishWithStrayHan)).toBe('en')
+    expect(getAutoTargetLanguage(ocrEnglishWithStrayHan, 'auto', 'en')).toBe('zh')
+
+    expect(detectLanguageHeuristic("The word '你好' means hello in English.")).toBe('en')
+    expect(detectLanguageHeuristic('使用 React 和 TypeScript 开发桌面应用')).toBe('zh')
+    expect(getAutoTargetLanguage('使用 React 和 TypeScript 开发桌面应用', 'auto', 'zh')).toBe('en')
+    expect(detectLanguageHeuristic('我的の日常笔记和计划总结')).toBe('zh')
+    expect(detectLanguageHeuristic('好')).toBe('zh')
+  })
 })
 
 describe('service code mapping', () => {

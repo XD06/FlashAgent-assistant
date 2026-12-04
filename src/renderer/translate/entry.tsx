@@ -1,11 +1,13 @@
 import '../styles.css'
 import React from 'react'
+import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { useSettings } from '../useSettings'
 import { useThemeMode } from '../useThemeMode'
 import { useAppearance } from '../useAppearance'
 import { getTranslator } from '../i18n'
 import { Icon } from '../icons'
+import { ModelBrandIcon, TranslateServiceIcon } from '../brandIcons'
 import { MarkdownView } from '../Markdown'
 import {
   TRANSLATE_LANGUAGES,
@@ -14,20 +16,42 @@ import {
   isSingleWord,
   translateLanguageLabel
 } from '@shared/translate'
-import type { AiChunkPayload, DictEntry, DictMeaning, DictSentence, TranslateChunkPayload, TranslateServiceId } from '@shared/types'
+import type {
+  AiChunkPayload,
+  DictEntry,
+  DictMeaning,
+  DictSentence,
+  ProviderApiType,
+  TranslateChunkPayload,
+  TranslateServiceId
+} from '@shared/types'
 
 const PREFS_KEY = 'fa-translate-prefs'
 
 const isMac = navigator.userAgent.includes('Mac OS X')
 
 interface CardState {
-  status: 'loading' | 'done' | 'error'
+  status: 'loading' | 'streaming' | 'done' | 'error'
   text?: string
+  model?: string
   dict?: DictEntry
   /** Vocabulary book state for dict results (word already saved?). */
   vocabSaved?: boolean
   error?: string
   elapsedMs?: number
+}
+
+interface AiOverrideState {
+  providerTemplateId?: string
+  model: string
+}
+
+interface AiDisplayMeta {
+  providerTemplateId: string
+  providerName?: string
+  baseUrl?: string
+  apiType?: ProviderApiType
+  model: string
 }
 
 function loadPrefs(): { from: string; to: string } {
@@ -68,22 +92,24 @@ const EXCHANGE_LABEL_KEYS: Array<[keyof DictEntry['exchange'], string]> = [
 /** Services that render the dictionary card (single-word lookups). */
 const DICT_SERVICES: ReadonlySet<TranslateServiceId> = new Set<TranslateServiceId>(['icibaDict', 'youdaoDict'])
 
-function serviceDisplayName(serviceId: TranslateServiceId, t: (key: string) => string): string {
+function serviceDisplayName(serviceId: TranslateServiceId, t: (key: string) => string, aiModel?: string): string {
   switch (serviceId) {
     case 'microsoft':
-      return t('serviceMicrosoft')
+      return t('trShortMicrosoft')
     case 'iciba':
-      return t('serviceIciba')
+      return t('trShortIciba')
     case 'icibaDict':
-      return t('serviceIcibaDict')
+      return t('trShortIcibaDict')
     case 'youdaoDict':
-      return t('serviceYoudaoDict')
+      return t('trShortYoudaoDict')
     case 'tencent':
-      return t('serviceTencent')
+      return t('trShortTencent')
     case 'yandex':
-      return t('serviceYandex')
+      return t('trShortYandex')
     case 'deeplx':
-      return t('serviceDeeplx')
+      return t('trShortDeeplx')
+    case 'ai':
+      return aiModel?.trim() || t('serviceAi')
   }
 }
 
@@ -220,9 +246,60 @@ function DictCard({
   )
 }
 
+function ServiceCardTitle({
+  serviceId,
+  aiMeta,
+  aiMenuOpen,
+  onToggleAiMenu,
+  aiTriggerRef,
+  t
+}: {
+  serviceId: TranslateServiceId
+  aiMeta: AiDisplayMeta
+  aiMenuOpen?: boolean
+  onToggleAiMenu?: (trigger: HTMLButtonElement) => void
+  aiTriggerRef?: React.RefObject<HTMLButtonElement | null>
+  t: (key: string) => string
+}) {
+  if (serviceId === 'ai') {
+    const label = serviceDisplayName('ai', t, aiMeta.model)
+    return (
+      <button
+        ref={aiTriggerRef as React.RefObject<HTMLButtonElement>}
+        type="button"
+        className={`tr-card__model-trigger${aiMenuOpen ? ' tr-card__model-trigger--open' : ''}`}
+        title={`${label} — ${t('aiTranslateSwitchModel')}`}
+        aria-haspopup="listbox"
+        aria-expanded={!!aiMenuOpen}
+        onClick={(event) => onToggleAiMenu?.(event.currentTarget)}>
+        <ModelBrandIcon
+          model={aiMeta.model}
+          providerName={aiMeta.providerName}
+          baseUrl={aiMeta.baseUrl}
+          apiType={aiMeta.apiType}
+          size={15}
+        />
+        <span className="tr-card__model-name">{label}</span>
+        <Icon name="chevron-down" size={12} />
+      </button>
+    )
+  }
+
+  return (
+    <span className="tr-card__title">
+      <TranslateServiceIcon serviceId={serviceId} size={15} />
+      <span className="tr-card__name">{serviceDisplayName(serviceId, t)}</span>
+    </span>
+  )
+}
+
 function ServiceCard({
   serviceId,
   card,
+  aiMeta,
+  aiMenuOpen,
+  onToggleAiMenu,
+  aiTriggerRef,
   playing,
   copied,
   onSpeak,
@@ -235,6 +312,10 @@ function ServiceCard({
 }: {
   serviceId: TranslateServiceId
   card: CardState
+  aiMeta: AiDisplayMeta
+  aiMenuOpen?: boolean
+  onToggleAiMenu?: (trigger: HTMLButtonElement) => void
+  aiTriggerRef?: React.RefObject<HTMLButtonElement | null>
   playing: boolean
   copied: boolean
   onSpeak: () => void
@@ -249,7 +330,14 @@ function ServiceCard({
   return (
     <div className="tr-card">
       <div className="tr-card__head">
-        <span className="tr-card__name">{serviceDisplayName(serviceId, t)}</span>
+        <ServiceCardTitle
+          serviceId={serviceId}
+          aiMeta={aiMeta}
+          aiMenuOpen={aiMenuOpen}
+          onToggleAiMenu={onToggleAiMenu}
+          aiTriggerRef={aiTriggerRef}
+          t={t}
+        />
         <div className="tr-card__meta">
           {card.elapsedMs != null && card.status === 'done' && (
             <span className={`tr-card__latency${card.elapsedMs >= 1200 ? ' tr-card__latency--slow' : ''}`}>
@@ -257,8 +345,10 @@ function ServiceCard({
             </span>
           )}
           {card.status === 'error' && <span className="tr-card__status tr-card__status--err">{t('trFailed')}</span>}
-          {card.status === 'loading' && <span className="tr-card__dot-pulse" aria-label={t('loading')} />}
-          {!isDict && card.text && (
+          {(card.status === 'loading' || card.status === 'streaming') && (
+            <span className="tr-card__dot-pulse" aria-label={t('loading')} />
+          )}
+          {!isDict && card.status === 'done' && card.text && (
             <div className="tr-card__head-tools">
               <button
                 type="button"
@@ -326,8 +416,26 @@ function TranslateWindow() {
     pending: boolean
     error?: string
   } | null>(null)
+  const [aiOverride, setAiOverride] = React.useState<AiOverrideState | null>(null)
+  const [aiMenuOpen, setAiMenuOpen] = React.useState(false)
+  const [aiMenuPos, setAiMenuPos] = React.useState<{
+    top?: number
+    bottom?: number
+    left: number
+    width: number
+    maxHeight: number
+  } | null>(null)
+  const [aiModelQuery, setAiModelQuery] = React.useState('')
+  const [modelsByTemplate, setModelsByTemplate] = React.useState<Record<string, string[]>>({})
+  const [modelsLoading, setModelsLoading] = React.useState(false)
 
   const requestIdRef = React.useRef<string | null>(null)
+  const aiRequestIdRef = React.useRef<string | null>(null)
+  const aiOverrideRef = React.useRef<AiOverrideState | null>(null)
+  aiOverrideRef.current = aiOverride
+  const aiDeltaRef = React.useRef('')
+  const aiDeltaModelRef = React.useRef<string | undefined>(undefined)
+  const aiFlushTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const nuanceRequestIdRef = React.useRef<string | null>(null)
   const nuanceDeltaRef = React.useRef('')
   const nuanceFlushTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -335,11 +443,21 @@ function TranslateWindow() {
   const playingKeyRef = React.useRef<string | null>(null)
   const audioRef = React.useRef<HTMLAudioElement | null>(null)
   const noticeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const resultsRef = React.useRef<HTMLDivElement>(null)
+  const aiTriggerRef = React.useRef<HTMLButtonElement | null>(null)
+  const aiMenuRef = React.useRef<HTMLDivElement | null>(null)
+  const aiMenuOpenRef = React.useRef(false)
+  aiMenuOpenRef.current = aiMenuOpen
   const windowRef = React.useRef<HTMLDivElement>(null)
   const inputRef = React.useRef<HTMLTextAreaElement>(null)
   const isComposingRef = React.useRef(false)
+  const fromRef = React.useRef(from)
+  const toRef = React.useRef(to)
+  const consumedInitialRef = React.useRef(false)
   const prevAutoPinRef = React.useRef<boolean | null>(null)
   const autoPinRef = React.useRef(settings.autoPin)
+  fromRef.current = from
+  toRef.current = to
   autoPinRef.current = settings.autoPin
 
   React.useEffect(() => {
@@ -412,6 +530,15 @@ function TranslateWindow() {
     noticeTimerRef.current = setTimeout(() => setNotice(null), 3000)
   }, [])
 
+  const clearAiStreamBuffer = React.useCallback(() => {
+    aiDeltaRef.current = ''
+    aiDeltaModelRef.current = undefined
+    if (aiFlushTimerRef.current) {
+      clearTimeout(aiFlushTimerRef.current)
+      aiFlushTimerRef.current = null
+    }
+  }, [])
+
   const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const showToast = React.useCallback((text: string, saved: boolean) => {
     setToast({ text, saved, key: Date.now() })
@@ -427,6 +554,11 @@ function TranslateWindow() {
         void window.assistantLite.translate.abort(requestIdRef.current)
         requestIdRef.current = null
       }
+      if (aiRequestIdRef.current) {
+        void window.assistantLite.translate.abort(aiRequestIdRef.current)
+        aiRequestIdRef.current = null
+      }
+      clearAiStreamBuffer()
       if (nuanceRequestIdRef.current) {
         void window.assistantLite.ai.abort(nuanceRequestIdRef.current)
         nuanceRequestIdRef.current = null
@@ -460,6 +592,9 @@ function TranslateWindow() {
       setNuanceNote(null)
       setNotice(null)
       setToast(null)
+      setAiOverride(null)
+      setAiMenuOpen(false)
+      setAiModelQuery('')
       setPinned(autoPinRef.current)
       setTimeout(() => inputRef.current?.focus(), 0)
     })
@@ -468,7 +603,7 @@ function TranslateWindow() {
       offReset()
       abortAll()
     }
-  }, [stopAudio])
+  }, [stopAudio, clearAiStreamBuffer])
 
   // Streaming listener for the optional AI nuance/rewrite card (separate requestId).
   React.useEffect(() => {
@@ -515,8 +650,44 @@ function TranslateWindow() {
   // Chunk subscription lives for the whole window; runs are matched by requestId.
   // Re-subscribes on language change so auto-save toasts use current wording.
   React.useEffect(() => {
-    return window.assistantLite.translate.onChunk((chunk: TranslateChunkPayload) => {
-      if (chunk.requestId !== requestIdRef.current) return
+    const flushAiDelta = () => {
+      if (aiFlushTimerRef.current) {
+        clearTimeout(aiFlushTimerRef.current)
+        aiFlushTimerRef.current = null
+      }
+      const delta = aiDeltaRef.current
+      const model = aiDeltaModelRef.current
+      aiDeltaRef.current = ''
+      if (!delta) return
+      setCards((current) => {
+        const card = current.ai
+        if (!card || (card.status !== 'loading' && card.status !== 'streaming')) return current
+        return {
+          ...current,
+          ai: {
+            ...card,
+            status: 'streaming',
+            text: (card.text ?? '') + delta,
+            ...(model ? { model } : {})
+          }
+        }
+      })
+    }
+
+    const unsub = window.assistantLite.translate.onChunk((chunk: TranslateChunkPayload) => {
+      const expectedRequestId = chunk.serviceId === 'ai' ? aiRequestIdRef.current : requestIdRef.current
+      if (chunk.requestId !== expectedRequestId) return
+      if (chunk.state === 'delta') {
+        if (chunk.serviceId === 'ai' && chunk.text) {
+          aiDeltaRef.current += chunk.text
+          if (chunk.model) aiDeltaModelRef.current = chunk.model
+          if (!aiFlushTimerRef.current) aiFlushTimerRef.current = setTimeout(flushAiDelta, 50)
+        }
+        return
+      }
+      if (chunk.serviceId === 'ai') {
+        clearAiStreamBuffer()
+      }
       if (chunk.detected) setDetected(normalizeDetected(chunk.detected))
       setCards((current) => {
         const card = current[chunk.serviceId]
@@ -524,7 +695,13 @@ function TranslateWindow() {
         const next: CardState =
           chunk.state === 'error'
             ? { status: 'error', error: chunk.error ?? 'error' }
-            : { status: 'done', text: chunk.text, dict: chunk.dict, vocabSaved: chunk.vocabSaved }
+            : {
+                status: 'done',
+                text: chunk.text,
+                model: chunk.model,
+                dict: chunk.dict,
+                vocabSaved: chunk.vocabSaved
+              }
         if (chunk.elapsedMs != null) next.elapsedMs = chunk.elapsedMs
         return { ...current, [chunk.serviceId]: next }
       })
@@ -534,7 +711,11 @@ function TranslateWindow() {
         showToast(t('vocabToastAdded').replace('{{word}}', chunk.dict.word), true)
       }
     })
-  }, [t, showToast])
+    return () => {
+      unsub()
+      clearAiStreamBuffer()
+    }
+  }, [t, showToast, clearAiStreamBuffer])
 
   const enabledServices = React.useMemo(
     () => settings.translate.services.filter((service) => service.enabled).map((service) => service.id),
@@ -544,7 +725,11 @@ function TranslateWindow() {
   const runTranslate = React.useCallback(
     (text: string, runFrom: string, runTo: string) => {
       const trimmed = text.trim()
+      if (aiRequestIdRef.current && aiRequestIdRef.current !== requestIdRef.current) {
+        void window.assistantLite.translate.abort(aiRequestIdRef.current)
+      }
       if (requestIdRef.current) void window.assistantLite.translate.abort(requestIdRef.current)
+      clearAiStreamBuffer()
       if (nuanceRequestIdRef.current) {
         void window.assistantLite.ai.abort(nuanceRequestIdRef.current)
         nuanceRequestIdRef.current = null
@@ -553,6 +738,7 @@ function TranslateWindow() {
       setNuanceNote(null)
       if (!trimmed) {
         requestIdRef.current = null
+        aiRequestIdRef.current = null
         setCards({})
         setDetected(null)
         return
@@ -563,6 +749,7 @@ function TranslateWindow() {
       }
       const requestId = crypto.randomUUID()
       requestIdRef.current = requestId
+      aiRequestIdRef.current = requestId
       const loading: Partial<Record<TranslateServiceId, CardState>> = {}
       for (const serviceId of enabledServices) {
         // Dictionary cards only participate for single-word input.
@@ -571,10 +758,71 @@ function TranslateWindow() {
       }
       setCards(loading)
       setDetected(null)
-      void window.assistantLite.translate.run({ requestId, text: trimmed, from: runFrom, to: resolvedTo })
+      void window.assistantLite.translate.run({
+        requestId,
+        text: trimmed,
+        from: runFrom,
+        to: resolvedTo,
+        ...(aiOverrideRef.current ? { aiOverride: aiOverrideRef.current } : {})
+      })
     },
-    [enabledServices]
+    [enabledServices, clearAiStreamBuffer]
   )
+
+  const runAiOnly = React.useCallback(
+    (text: string, runFrom: string, runTo: string, override: AiOverrideState | null) => {
+      const trimmed = text.trim()
+      if (!trimmed || !enabledServices.includes('ai')) return
+      if (aiRequestIdRef.current && aiRequestIdRef.current !== requestIdRef.current) {
+        void window.assistantLite.translate.abort(aiRequestIdRef.current)
+      }
+      clearAiStreamBuffer()
+      const resolvedTo = getAutoTargetLanguage(trimmed, runFrom, runTo)
+      if (resolvedTo !== runTo) {
+        setTo(resolvedTo)
+      }
+      const requestId = crypto.randomUUID()
+      aiRequestIdRef.current = requestId
+      setCards((current) => ({ ...current, ai: { status: 'loading' } }))
+      void window.assistantLite.translate.run({
+        requestId,
+        text: trimmed,
+        from: runFrom,
+        to: resolvedTo,
+        serviceIds: ['ai'],
+        ...(override ? { aiOverride: override } : {})
+      })
+    },
+    [enabledServices, clearAiStreamBuffer]
+  )
+
+  const applyIncomingText = React.useCallback(
+    (rawText: string) => {
+      const trimmed = rawText.trim()
+      if (!trimmed) return
+      const curFrom = fromRef.current
+      const curTo = toRef.current
+      const nextTo = getAutoTargetLanguage(trimmed, curFrom, curTo)
+      setInput(trimmed)
+      if (nextTo !== curTo) {
+        setTo(nextTo)
+      }
+      runTranslate(trimmed, curFrom, nextTo)
+      setTimeout(() => inputRef.current?.focus(), 0)
+    },
+    [runTranslate]
+  )
+
+  React.useEffect(() => {
+    if (!loaded || consumedInitialRef.current) return
+    consumedInitialRef.current = true
+    const initialText = window.assistantLite.translate.getInitialText?.()
+    if (initialText) applyIncomingText(initialText)
+  }, [loaded, applyIncomingText])
+
+  React.useEffect(() => {
+    return window.assistantLite.translate.onSetText?.((text) => applyIncomingText(text))
+  }, [applyIncomingText])
 
   const handleInputChange = (value: string) => {
     setInput(value)
@@ -737,16 +985,129 @@ function TranslateWindow() {
     void (nextSaved ? window.assistantLite.vocabulary.add(dict) : window.assistantLite.vocabulary.remove(dict.word))
   }
 
-  // Esc closes the window (unless consumed by a field draft clear).
+  // Esc closes the model dropdown first, then the window (unless consumed by a field draft clear).
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) {
+        if (aiMenuOpenRef.current) {
+          event.preventDefault()
+          event.stopPropagation()
+          setAiMenuOpen(false)
+          return
+        }
         void window.assistantLite.windowControls.close()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+
+  React.useEffect(() => {
+    if (!aiMenuOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (aiMenuRef.current?.contains(target) || aiTriggerRef.current?.contains(target)) return
+      setAiMenuOpen(false)
+    }
+    const scroller = resultsRef.current
+    const onScroll = () => setAiMenuOpen(false)
+    document.addEventListener('pointerdown', onPointerDown)
+    scroller?.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      scroller?.removeEventListener('scroll', onScroll)
+    }
+  }, [aiMenuOpen])
+
+  const activeTemplate =
+    settings.providerTemplates.find((tpl) => tpl.id === settings.activeProviderTemplateId) ??
+    settings.providerTemplates[0]
+  const effectiveTemplateId =
+    aiOverride?.providerTemplateId !== undefined
+      ? aiOverride.providerTemplateId
+      : (settings.translate.aiProviderTemplateId ?? '')
+  const effectiveTemplate =
+    (effectiveTemplateId
+      ? settings.providerTemplates.find((tpl) => tpl.id === effectiveTemplateId)
+      : undefined) ?? activeTemplate
+  const effectiveTargetTemplateId = effectiveTemplate?.id ?? settings.activeProviderTemplateId
+  const effectiveAiModel =
+    (aiOverride !== null ? aiOverride.model.trim() : settings.translate.aiModel?.trim()) ||
+    effectiveTemplate?.provider.model ||
+    ''
+  const aiMeta: AiDisplayMeta = {
+    providerTemplateId: effectiveTargetTemplateId,
+    providerName: effectiveTemplate?.name,
+    baseUrl: effectiveTemplate?.provider.baseUrl,
+    apiType: effectiveTemplate?.provider.apiType,
+    model: effectiveAiModel || cards.ai?.model || ''
+  }
+
+  const toggleAiMenu = React.useCallback(
+    (trigger: HTMLButtonElement) => {
+      aiTriggerRef.current = trigger
+      if (aiMenuOpenRef.current) {
+        setAiMenuOpen(false)
+        return
+      }
+      const rect = trigger.getBoundingClientRect()
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      const width = Math.min(268, vw - 16)
+      const left = Math.min(Math.max(8, rect.left), Math.max(8, vw - width - 8))
+      const spaceBelow = vh - rect.bottom - 10
+      const spaceAbove = rect.top - 10
+      if (spaceBelow >= 170 || spaceBelow >= spaceAbove) {
+        setAiMenuPos({
+          top: rect.bottom + 4,
+          left,
+          width,
+          maxHeight: Math.max(110, Math.min(260, spaceBelow))
+        })
+      } else {
+        setAiMenuPos({
+          bottom: vh - rect.top + 4,
+          left,
+          width,
+          maxHeight: Math.max(110, Math.min(260, spaceAbove))
+        })
+      }
+      setAiModelQuery('')
+      setAiMenuOpen(true)
+
+      if (effectiveTargetTemplateId && modelsByTemplate[effectiveTargetTemplateId] === undefined) {
+        setModelsLoading(true)
+        void window.assistantLite.ai
+          .listModels(effectiveTargetTemplateId)
+          .then((list) =>
+            setModelsByTemplate((prev) => ({
+              ...prev,
+              [effectiveTargetTemplateId]: list
+            }))
+          )
+          .catch(() =>
+            setModelsByTemplate((prev) => ({
+              ...prev,
+              [effectiveTargetTemplateId]: []
+            }))
+          )
+          .finally(() => setModelsLoading(false))
+      }
+    },
+    [effectiveTargetTemplateId, modelsByTemplate]
+  )
+
+  const selectAiOverride = React.useCallback(
+    (next: AiOverrideState | null) => {
+      setAiOverride(next)
+      aiOverrideRef.current = next
+      setAiMenuOpen(false)
+      if (input.trim()) {
+        runAiOnly(input, from, to, next)
+      }
+    },
+    [input, from, to, runAiOnly]
+  )
 
   const togglePin = () => {
     const next = !pinned
@@ -863,7 +1224,7 @@ function TranslateWindow() {
           </label>
         </div>
 
-        <div className="tr-results">
+        <div ref={resultsRef} className="tr-results">
           {nuanceNote && (
             <div className="tr-card tr-card--nuance">
               <div className="tr-card__head">
@@ -916,8 +1277,15 @@ function TranslateWindow() {
             if (!card) {
               return (
                 <div className="tr-card tr-card--stub" key={serviceId}>
-                  <span className="tr-card__name">{serviceDisplayName(serviceId, t)}</span>
-                  <Icon name="chevron-down" size={14} />
+                  <ServiceCardTitle
+                    serviceId={serviceId}
+                    aiMeta={aiMeta}
+                    aiMenuOpen={serviceId === 'ai' ? aiMenuOpen : undefined}
+                    onToggleAiMenu={serviceId === 'ai' ? toggleAiMenu : undefined}
+                    aiTriggerRef={serviceId === 'ai' ? aiTriggerRef : undefined}
+                    t={t}
+                  />
+                  {serviceId !== 'ai' && <Icon name="chevron-down" size={14} />}
                 </div>
               )
             }
@@ -926,6 +1294,10 @@ function TranslateWindow() {
                 key={serviceId}
                 serviceId={serviceId}
                 card={card}
+                aiMeta={aiMeta}
+                aiMenuOpen={serviceId === 'ai' ? aiMenuOpen : undefined}
+                onToggleAiMenu={serviceId === 'ai' ? toggleAiMenu : undefined}
+                aiTriggerRef={serviceId === 'ai' ? aiTriggerRef : undefined}
                 playing={playingKey === `card:${serviceId}`}
                 copied={copiedKey === serviceId}
                 onSpeak={() => void speak(card.text ?? '', `card:${serviceId}`)}
@@ -983,6 +1355,144 @@ function TranslateWindow() {
           <Icon name={nuanceNote?.pending ? 'square' : 'arrow-up'} size={13} />
         </button>
       </div>
+
+      {aiMenuOpen &&
+        aiMenuPos &&
+        createPortal(
+          <div
+            ref={aiMenuRef}
+            className="model-menu tr-model-menu"
+            style={{
+              top: aiMenuPos.top,
+              bottom: aiMenuPos.bottom,
+              left: aiMenuPos.left,
+              width: aiMenuPos.width
+            }}>
+            <input
+              type="text"
+              className="model-menu__search"
+              autoFocus
+              value={aiModelQuery}
+              placeholder={t('aiTranslateSearchModels')}
+              onChange={(event) => setAiModelQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.stopPropagation()
+                  setAiMenuOpen(false)
+                }
+              }}
+            />
+            <div className="model-menu__list" style={{ maxHeight: aiMenuPos.maxHeight }}>
+              {(() => {
+                const q = aiModelQuery.trim().toLowerCase()
+                const matchingTemplates = settings.providerTemplates.filter(
+                  (tpl) =>
+                    !q ||
+                    tpl.name.toLowerCase().includes(q) ||
+                    tpl.provider.model.toLowerCase().includes(q)
+                )
+                const fetched = (modelsByTemplate[effectiveTargetTemplateId] ?? []).filter(
+                  (model) => !q || model.toLowerCase().includes(q)
+                )
+                return (
+                  <>
+                    {aiOverride && (
+                      <button
+                        type="button"
+                        className="model-menu__item tr-model-menu__reset"
+                        onClick={() => selectAiOverride(null)}>
+                        <span className="model-menu__name">{t('aiTranslateFollowDefault')}</span>
+                      </button>
+                    )}
+                    {matchingTemplates.length > 0 && (
+                      <div className="tr-model-menu__group">{t('aiTranslateConfiguredProviders')}</div>
+                    )}
+                    {matchingTemplates.map((tpl) => {
+                      const active =
+                        tpl.id === effectiveTargetTemplateId &&
+                        tpl.provider.model === effectiveAiModel
+                      return (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          className={`model-menu__item${active ? ' model-menu__item--active' : ''}`}
+                          onClick={() =>
+                            selectAiOverride({
+                              providerTemplateId: tpl.id,
+                              model: tpl.provider.model
+                            })
+                          }>
+                          <span className="tr-model-menu__left">
+                            <ModelBrandIcon
+                              model={tpl.provider.model}
+                              providerName={tpl.name}
+                              baseUrl={tpl.provider.baseUrl}
+                              apiType={tpl.provider.apiType}
+                              size={14}
+                            />
+                            <span className="model-menu__name">{tpl.provider.model || tpl.name}</span>
+                            {tpl.name && <span className="tr-model-menu__tag">{tpl.name}</span>}
+                          </span>
+                          {active && (
+                            <span className="tr-model-menu__check">
+                              <Icon name="check" size={13} />
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                    {(modelsLoading || fetched.length > 0) && (
+                      <div className="tr-model-menu__group">
+                        {t('aiTranslateAvailableModels')}
+                        {effectiveTemplate?.name ? ` · ${effectiveTemplate.name}` : ''}
+                      </div>
+                    )}
+                    {modelsLoading && fetched.length === 0 ? (
+                      <div className="model-menu__empty">{t('modelListLoading')}</div>
+                    ) : (
+                      fetched.map((model) => {
+                        const active = model === effectiveAiModel
+                        return (
+                          <button
+                            key={model}
+                            type="button"
+                            className={`model-menu__item${active ? ' model-menu__item--active' : ''}`}
+                            title={model}
+                            onClick={() =>
+                              selectAiOverride({
+                                providerTemplateId: effectiveTargetTemplateId,
+                                model
+                              })
+                            }>
+                            <span className="tr-model-menu__left">
+                              <ModelBrandIcon
+                                model={model}
+                                providerName={effectiveTemplate?.name}
+                                baseUrl={effectiveTemplate?.provider.baseUrl}
+                                apiType={effectiveTemplate?.provider.apiType}
+                                size={14}
+                              />
+                              <span className="model-menu__name">{model}</span>
+                            </span>
+                            {active && (
+                              <span className="tr-model-menu__check">
+                                <Icon name="check" size={13} />
+                              </span>
+                            )}
+                          </button>
+                        )
+                      })
+                    )}
+                    {!modelsLoading && matchingTemplates.length === 0 && fetched.length === 0 && (
+                      <div className="model-menu__empty">{t('modelListEmpty')}</div>
+                    )}
+                  </>
+                )
+              })()}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {toast && (
         <div className={toast.saved ? 'tr-toast' : 'tr-toast tr-toast--muted'} key={toast.key} role="status">

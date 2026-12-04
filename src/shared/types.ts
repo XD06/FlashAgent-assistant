@@ -46,8 +46,16 @@ export interface ShortcutSettings {
   translate: string
 }
 
-/** Built-in quick-translate services, all key-free. */
-export type TranslateServiceId = 'microsoft' | 'iciba' | 'icibaDict' | 'youdaoDict' | 'tencent' | 'yandex' | 'deeplx'
+/** Built-in quick-translate services, all key-free except optional AI LLM translation. */
+export type TranslateServiceId =
+  | 'microsoft'
+  | 'iciba'
+  | 'icibaDict'
+  | 'youdaoDict'
+  | 'tencent'
+  | 'yandex'
+  | 'deeplx'
+  | 'ai'
 
 export interface TranslateServiceConfig {
   id: TranslateServiceId
@@ -62,6 +70,20 @@ export interface TranslateSettings {
   /** Tencent Transmart shared client_key override. Empty = built-in default
    * (the key is validated server-side and can be rotated by Tencent). */
   tencentClientKey: string
+  /** Optional provider template id for the built-in AI LLM translation service.
+   * Empty = follow the active provider. */
+  aiProviderTemplateId?: string
+  /** Optional model override for the built-in AI LLM translation service.
+   * Empty = use the target provider's configured model. */
+  aiModel?: string
+  /** Reasoning intensity for the built-in AI LLM translation service. Defaults to 'off'. */
+  aiReasoning?: ReasoningMode
+  /** Optional sampling temperature override (0–2) for AI translation.
+   * Undefined = follow the target provider's temperature. */
+  aiTemperature?: number
+  /** Optional custom translation prompt template (supports {{to}}, {{from}}, {{text}}).
+   * Empty = built-in professional translator prompt. */
+  aiPromptTemplate?: string
 }
 
 export type TtsServiceId = 'openai' | 'mimo'
@@ -377,14 +399,20 @@ export interface TranslateRunRequest {
   /** Source language code ('auto' allowed); shared/translate LANGUAGES codes. */
   from: string
   to: string
+  /** Optional subset of enabled service ids to run (e.g. ['ai'] on live model switch). */
+  serviceIds?: TranslateServiceId[]
+  /** Per-window override for the AI translation service (does not mutate saved settings). */
+  aiOverride?: { providerTemplateId?: string; model?: string }
 }
 
 export interface TranslateChunkPayload {
   requestId: string
   serviceId: TranslateServiceId
-  state: 'done' | 'error'
-  /** Translated text (state=done). */
+  state: 'delta' | 'done' | 'error'
+  /** Translated text (state=done or delta fragment when state=delta). */
   text?: string
+  /** Actual model id used by the service (e.g. 'ai'). */
+  model?: string
   /** Dictionary entry for a dictionary service (icibaDict / youdaoDict). */
   dict?: DictEntry
   /** Whether the word is already in the vocabulary book (dict chunks only). */

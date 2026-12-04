@@ -368,8 +368,28 @@ function appendMissingBuiltInActions(actions: ActionItem[]): ActionItem[] {
   return [...actions, { ...speakAction }]
 }
 
+function normalizeTranslateAiReasoning(value: unknown): ReasoningMode {
+  if (value === 'on' || value === 'low' || value === 'medium' || value === 'high') return value
+  return 'off'
+}
+
+function normalizeAiTemperature(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
+  const clamped = Math.min(2, Math.max(0, value))
+  return Math.round(clamped * 100) / 100
+}
+
 function normalizeTranslateSettings(value: unknown): TranslateSettings {
   const raw = value && typeof value === 'object' ? (value as Partial<TranslateSettings>) : {}
+  const baseFields: Omit<TranslateSettings, 'services'> = {
+    deeplxEndpoint: typeof raw.deeplxEndpoint === 'string' ? raw.deeplxEndpoint : '',
+    tencentClientKey: typeof raw.tencentClientKey === 'string' ? raw.tencentClientKey : '',
+    aiProviderTemplateId: typeof raw.aiProviderTemplateId === 'string' ? raw.aiProviderTemplateId.trim() : '',
+    aiModel: typeof raw.aiModel === 'string' ? raw.aiModel.trim() : '',
+    aiReasoning: normalizeTranslateAiReasoning(raw.aiReasoning),
+    aiTemperature: normalizeAiTemperature(raw.aiTemperature),
+    aiPromptTemplate: typeof raw.aiPromptTemplate === 'string' ? raw.aiPromptTemplate : ''
+  }
   // The stored order IS the display/request order — rebuilding it in default
   // order here silently discarded every reorder (the ↑↓ buttons appeared
   // dead). Preserve the caller's order, keep known ids only, dedupe.
@@ -392,14 +412,12 @@ function normalizeTranslateSettings(value: unknown): TranslateSettings {
     const migrated: TranslateServiceId[] = ['microsoft', 'icibaDict', 'tencent']
     return {
       services: migrated.map((id) => ({ id, enabled: enabledById.get(id) ?? true })),
-      deeplxEndpoint: typeof raw.deeplxEndpoint === 'string' ? raw.deeplxEndpoint : '',
-      tencentClientKey: typeof raw.tencentClientKey === 'string' ? raw.tencentClientKey : ''
+      ...baseFields
     }
   }
   return {
     services,
-    deeplxEndpoint: typeof raw.deeplxEndpoint === 'string' ? raw.deeplxEndpoint : '',
-    tencentClientKey: typeof raw.tencentClientKey === 'string' ? raw.tencentClientKey : ''
+    ...baseFields
   }
 }
 
