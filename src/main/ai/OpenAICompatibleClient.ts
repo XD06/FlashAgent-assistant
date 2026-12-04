@@ -521,17 +521,27 @@ const anthropicThinkingBudget: Record<Extract<ReasoningMode, 'low' | 'medium' | 
 }
 
 // Reasoning control. 'on' means "model default" — we send nothing extra, so it
-// works with every provider. 'off' explicitly suppresses thinking: Anthropic has
-// no thinking unless enabled (so nothing to do), while OpenAI-compatible thinking
-// models (Qwen/DeepSeek/GLM, vLLM, ...) disable it via enable_thinking:false.
-// low/medium/high use the OpenAI-compatible reasoning_effort field; Anthropic
-// gets its native thinking budget when the user explicitly asks for intensity.
-function applyReasoning(body: Record<string, unknown>, apiType: ProviderApiType, reasoning: ReasoningMode): void {
+// works with every provider. 'off' explicitly suppresses thinking using both
+// OpenAI reasoning_effort:'none' and vendor thinking-disable flags; any field a
+// strict gateway rejects with 400/422 is stripped and remembered per request.
+const REASONING_OFF_KEYS = ['reasoning_effort', 'thinking', 'enable_thinking', 'chat_template_kwargs'] as const
+
+function applyReasoning(
+  body: Record<string, unknown>,
+  apiType: ProviderApiType,
+  reasoning: ReasoningMode,
+  rejectedKeys?: ReadonlySet<string>
+): void {
   if (reasoning === 'on') return
   if (reasoning === 'off') {
-    if (apiType === 'anthropic') return
-    body.enable_thinking = false
-    body.chat_template_kwargs = { enable_thinking: false }
+    if (apiType === 'anthropic') {
+      if (!rejectedKeys?.has('thinking')) body.thinking = { type: 'disabled' }
+      return
+    }
+    if (!rejectedKeys?.has('reasoning_effort')) body.reasoning_effort = 'none'
+    if (!rejectedKeys?.has('thinking')) body.thinking = { type: 'disabled' }
+    if (!rejectedKeys?.has('enable_thinking')) body.enable_thinking = false
+    if (!rejectedKeys?.has('chat_template_kwargs')) body.chat_template_kwargs = { enable_thinking: false }
     return
   }
 
@@ -544,6 +554,15 @@ function applyReasoning(body: Record<string, unknown>, apiType: ProviderApiType,
   }
 
   body.reasoning_effort = reasoning
+}
+
+function findRejectedReasoningKeys(errText: string, body: Record<string, unknown>): string[] {
+  const rejected: string[] = []
+  if ('reasoning_effort' in body && /\breasoning_effort\b/i.test(errText)) rejected.push('reasoning_effort')
+  if ('enable_thinking' in body && /\benable_thinking\b/i.test(errText)) rejected.push('enable_thinking')
+  if ('chat_template_kwargs' in body && /\bchat_template_kwargs\b/i.test(errText)) rejected.push('chat_template_kwargs')
+  if ('thinking' in body && /(?<![a-zA-Z0-9_])thinking(?![a-zA-Z0-9_])/i.test(errText)) rejected.push('thinking')
+  return rejected
 }
 
 export interface ToolDefinition {
@@ -937,6 +956,7 @@ export async function streamChatMessages(
   // unknown stream_options with a 400 — postChat drops the field, retries
   // once, and stops asking for the rest of this request.
   let wantUsage = (!!options.onUsage || !!options.onInLoopCompact) && provider.apiType !== 'anthropic'
+  const rejectedReasoningKeys = new Set<string>()
   const postChat = async (
     url: string,
     body: Record<string, unknown>,
@@ -950,11 +970,45 @@ export async function streamChatMessages(
       body: JSON.stringify(body)
     })
     let response = await fetchProviderWithRetry(url, makeInit(), options, onRetryWait)
-    if (!response.ok && response.status === 400 && 'stream_options' in body) {
-      void response.body?.cancel().catch(() => undefined)
-      delete body.stream_options
-      wantUsage = false
-      response = await fetchProviderWithRetry(url, makeInit(), options, onRetryWait)
+    for (let strip = 0; strip < 3; strip++) {
+      const hasStreamOpts = response.status === 400 && 'stream_options' in body
+      const hasReasoningOff = reasoning === 'off' && REASONING_OFF_KEYS.some((key) => key in body)
+      if (response.ok || (response.status !== 400 && response.status !== 422) || (!hasStreamOpts && !hasReasoningOff)) {
+        break
+      }
+      const errText = await response
+        .clone()
+        .text()
+        .catch(() => '')
+      const mentioned = hasReasoningOff ? findRejectedReasoningKeys(errText, body) : []
+      if (mentioned.length > 0) {
+        for (const key of mentioned) {
+          delete body[key]
+          rejectedReasoningKeys.add(key)
+        }
+        void response.body?.cancel().catch(() => undefined)
+        response = await fetchProviderWithRetry(url, makeInit(), options, onRetryWait)
+        continue
+      }
+      if (hasStreamOpts && (/\bstream_options\b/i.test(errText) || !hasReasoningOff)) {
+        void response.body?.cancel().catch(() => undefined)
+        delete body.stream_options
+        wantUsage = false
+        response = await fetchProviderWithRetry(url, makeInit(), options, onRetryWait)
+        continue
+      }
+      if (hasReasoningOff) {
+        for (const key of REASONING_OFF_KEYS) {
+          if (key in body) {
+            delete body[key]
+            rejectedReasoningKeys.add(key)
+          }
+        }
+        void response.body?.cancel().catch(() => undefined)
+        response = await fetchProviderWithRetry(url, makeInit(), options, onRetryWait)
+        continue
+      }
+      break
     }
     return response
   }
@@ -1020,7 +1074,7 @@ export async function streamChatMessages(
               }))
             ]
           }
-    applyReasoning(body, provider.apiType, reasoning)
+    applyReasoning(body, provider.apiType, reasoning, rejectedReasoningKeys)
     emitContext((body.messages as unknown[]) ?? [], [], 0)
 
     const response = await postChat(
@@ -1283,7 +1337,7 @@ export async function streamChatMessages(
             messages: apiMessages,
             tools: nativeTools
           }
-    applyReasoning(body, apiType, reasoning)
+    applyReasoning(body, apiType, reasoning, rejectedReasoningKeys)
     emitContext(apiMessages, nativeTools, round)
     lastEstimatedPromptTokens = measureContext({ systemPrompt: roundSystemPrompt, tools: nativeTools, messages: apiMessages }).estimatedPromptTokens
 

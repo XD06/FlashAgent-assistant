@@ -186,6 +186,134 @@ describe('OpenAI-compatible stream parser', () => {
     expect(deltas).toEqual(['OK'])
   })
 
+  it('sends reasoning_effort="none" and thinking-disable flags for OpenAI-compatible reasoning="off"', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(streamingTextResponse('OK'))
+
+    await streamChatMessages(
+      provider,
+      [{ role: 'user', text: 'hi' }],
+      'system',
+      new AbortController().signal,
+      () => {},
+      'off'
+    )
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
+    expect(body).toMatchObject({
+      reasoning_effort: 'none',
+      thinking: { type: 'disabled' },
+      enable_thinking: false,
+      chat_template_kwargs: { enable_thinking: false }
+    })
+  })
+
+  it('sends thinking: { type: "disabled" } for Anthropic when reasoning="off"', async () => {
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode('event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"OK"}}\n\n')
+        )
+        controller.close()
+      }
+    })
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(stream, { status: 200 }))
+
+    await streamChatMessages(
+      anthropicProvider,
+      [{ role: 'user', text: 'hi' }],
+      'system',
+      new AbortController().signal,
+      () => {},
+      'off'
+    )
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
+    expect(body.thinking).toEqual({ type: 'disabled' })
+  })
+
+  it('strips only rejected extra reasoning-off fields and keeps reasoning_effort="none" on 400 retry', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(
+        async () =>
+          new Response(
+            "Extra inputs are not permitted: 'thinking', 'enable_thinking', 'chat_template_kwargs'",
+            { status: 400 }
+          )
+      )
+      .mockImplementationOnce(async () => streamingTextResponse('OK'))
+    const deltas: string[] = []
+
+    await streamChatMessages(
+      provider,
+      [{ role: 'user', text: 'hi' }],
+      'system',
+      new AbortController().signal,
+      (delta) => { if (delta.content) deltas.push(delta.content) },
+      'off'
+    )
+
+    expect(deltas).toEqual(['OK'])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const retryBody = JSON.parse(String(fetchMock.mock.calls[1][1]?.body)) as Record<string, unknown>
+    expect(retryBody.reasoning_effort).toBe('none')
+    expect('thinking' in retryBody).toBe(false)
+    expect('enable_thinking' in retryBody).toBe(false)
+    expect('chat_template_kwargs' in retryBody).toBe(false)
+  })
+
+  it('strips only rejected reasoning_effort and preserves enable_thinking on 400 retry', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(
+        async () => new Response('Unsupported parameter: reasoning_effort', { status: 400 })
+      )
+      .mockImplementationOnce(async () => streamingTextResponse('OK'))
+    const deltas: string[] = []
+
+    await streamChatMessages(
+      provider,
+      [{ role: 'user', text: 'hi' }],
+      'system',
+      new AbortController().signal,
+      (delta) => { if (delta.content) deltas.push(delta.content) },
+      'off'
+    )
+
+    expect(deltas).toEqual(['OK'])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const retryBody = JSON.parse(String(fetchMock.mock.calls[1][1]?.body)) as Record<string, unknown>
+    expect('reasoning_effort' in retryBody).toBe(false)
+    expect(retryBody.enable_thinking).toBe(false)
+    expect(retryBody.thinking).toEqual({ type: 'disabled' })
+  })
+
+  it('strips all reasoning-off fields when a server returns an opaque 400 error', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async () => new Response('Bad request', { status: 400 }))
+      .mockImplementationOnce(async () => streamingTextResponse('OK'))
+    const deltas: string[] = []
+
+    await streamChatMessages(
+      provider,
+      [{ role: 'user', text: 'hi' }],
+      'system',
+      new AbortController().signal,
+      (delta) => { if (delta.content) deltas.push(delta.content) },
+      'off'
+    )
+
+    expect(deltas).toEqual(['OK'])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const retryBody = JSON.parse(String(fetchMock.mock.calls[1][1]?.body)) as Record<string, unknown>
+    expect('reasoning_effort' in retryBody).toBe(false)
+    expect('thinking' in retryBody).toBe(false)
+    expect('enable_thinking' in retryBody).toBe(false)
+    expect('chat_template_kwargs' in retryBody).toBe(false)
+  })
+
   it('lists anthropic models using the v1/models endpoint and anthropic headers', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ data: [{ id: 'claude-3-5-haiku-latest' }] }), { status: 200 })

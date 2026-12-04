@@ -2967,6 +2967,7 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
         requestId,
         taskRoundId,
         messages,
+        reasoning: reasoningMode,
         ...(selectedModel ? { model: selectedModel } : {}),
         ...(searchEnabled ? { forceSearch: true } : {}),
         ...(agentEnabled ? { agentMode: true, ...(workingDir ? { workingDir } : {}) } : {}),
