@@ -309,7 +309,11 @@ export const agentToolDefinitions: ToolDefinition[] = [
             type: 'object',
             properties: {
               label: { type: 'string', description: 'Short option label.' },
-              description: { type: 'string', description: 'Optional brief explanation or trade-off.' }
+              description: { type: 'string', description: 'Optional brief explanation or trade-off.' },
+              recommended: {
+                type: 'boolean',
+                description: 'Mark this option as the AI-recommended choice when a clear best default exists.'
+              }
             },
             required: ['label']
           }
@@ -1226,7 +1230,12 @@ export function parseAskUserArgs(args: Record<string, unknown>): AskUserPrompt {
       if (!label || seen.has(label)) continue
       seen.add(label)
       const description = asString(obj.description ?? obj.desc).trim()
-      options.push(description ? { label, description } : { label })
+      const recommended = obj.recommended === true || obj.is_recommended === true
+      options.push({
+        label,
+        ...(description ? { description } : {}),
+        ...(recommended ? { recommended: true } : {})
+      })
     }
   }
   const multiSelect = args.multi_select === true || args.allow_multiple === true

@@ -916,13 +916,22 @@ describe('mutation size limits', () => {
 
     const parsed = parseAskUserArgs({
       question: 'Pick stack',
-      options: ['Electron', { label: 'Tauri', description: 'Lightweight shell' }, ''],
+      options: [
+        'Electron',
+        { label: 'Tauri', description: 'Lightweight shell', recommended: true },
+        { label: 'Web', is_recommended: true },
+        ''
+      ],
       multi_select: true,
       allow_custom: false
     })
     expect(parsed).toEqual({
       question: 'Pick stack',
-      options: [{ label: 'Electron' }, { label: 'Tauri', description: 'Lightweight shell' }],
+      options: [
+        { label: 'Electron' },
+        { label: 'Tauri', description: 'Lightweight shell', recommended: true },
+        { label: 'Web', recommended: true }
+      ],
       multiSelect: true,
       allowCustom: false,
       placeholder: undefined

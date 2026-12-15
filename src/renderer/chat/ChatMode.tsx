@@ -13,8 +13,8 @@ import type {
 import type { ContextMeasurement } from '@shared/contextMeter'
 import { MarkdownView } from '../Markdown'
 import { Icon } from '../icons'
+import { ModelBrandIcon } from '../brandIcons'
 import { getTranslator } from '../i18n'
-import { StatusChip } from '../ui'
 import { computeDiffStats } from './diffStats'
 import {
   aggregateEventDiffStats,
@@ -806,52 +806,54 @@ const AgentToolRow = React.memo(function AgentToolRow({
   return (
     <div
       className={`agent-tool-row agent-tool-row--${event.state} agent-tool-row--cat-${category}${needsApproval ? ' agent-tool-row--needs-approval' : ''}${needsInput ? ' agent-tool-row--needs-input' : ''}`}>
-      <div
-        className="agent-tool-row__head"
-        onClick={() => hasDetail && setUserToggledOpen(!showDetail)}
-        style={hasDetail ? { cursor: 'pointer' } : undefined}
-      >
-        <span className="agent-tool-row__icon" aria-hidden="true">
-          <Icon name={TOOL_ICONS[event.toolName] ?? (isMcp ? 'blocks' : 'pencil')} size={12.5} />
-        </span>
-        <span className="agent-tool-row__name">{title}</span>
-        <code className="agent-tool-row__summary" title={displaySummary}>{displaySummary}</code>
-        {diffStats && (diffStats.added > 0 || diffStats.removed > 0) && (
-          <span className="agent-tool-row__diffstats">
-            {diffStats.added > 0 && <span className="agent-tool-row__stat-add">+{diffStats.added}</span>}
-            {diffStats.removed > 0 && <span className="agent-tool-row__stat-del">-{diffStats.removed}</span>}
+      {!needsInput && (
+        <div
+          className="agent-tool-row__head"
+          onClick={() => hasDetail && setUserToggledOpen(!showDetail)}
+          style={hasDetail ? { cursor: 'pointer' } : undefined}
+        >
+          <span className="agent-tool-row__icon" aria-hidden="true">
+            <Icon name={TOOL_ICONS[event.toolName] ?? (isMcp ? 'blocks' : 'pencil')} size={12.5} />
           </span>
-        )}
-        {askAnswerPreview && event.state !== 'awaiting-input' && (
-          <span className="agent-tool-row__ask-badge" title={askAnswerPreview}>
-            {askAnswerPreview}
-          </span>
-        )}
-        {showStateText && (
-          <span className={`agent-tool-row__state${isError ? ' agent-tool-row__state--err' : ''}`}>
-            {event.state === 'streaming' && typeof event.streamingCharCount === 'number' && event.streamingCharCount > 0
-              ? `${isZh ? '正在生成' : 'Streaming'} (${event.streamingCharCount.toLocaleString()} ${isZh ? '字' : 'chars'})`
-              : stateLabel(event.state, isZh)}
-          </span>
-        )}
-        {canRevert && (
-          <button
-            className="agent-tool-row__revert"
-            title={isZh ? '恢复到本次修改前的内容' : 'Restore the pre-edit content'}
-            onClick={(e) => {
-              e.stopPropagation()
-              onRevert(event.callId)
-            }}
-          >
-            {isZh ? '回退' : 'Revert'}
-          </button>
-        )}
-        {hasDetail && (
-          <span className={`agent-tool-row__chevron${showDetail ? ' agent-tool-row__chevron--open' : ''}`}>
-            <Icon name="chevron-right" size={11} />
-          </span>
-        )}
-      </div>
+          <span className="agent-tool-row__name">{title}</span>
+          <code className="agent-tool-row__summary" title={displaySummary}>{displaySummary}</code>
+          {diffStats && (diffStats.added > 0 || diffStats.removed > 0) && (
+            <span className="agent-tool-row__diffstats">
+              {diffStats.added > 0 && <span className="agent-tool-row__stat-add">+{diffStats.added}</span>}
+              {diffStats.removed > 0 && <span className="agent-tool-row__stat-del">-{diffStats.removed}</span>}
+            </span>
+          )}
+          {askAnswerPreview && event.state !== 'awaiting-input' && (
+            <span className="agent-tool-row__ask-badge" title={askAnswerPreview}>
+              {askAnswerPreview}
+            </span>
+          )}
+          {showStateText && (
+            <span className={`agent-tool-row__state${isError ? ' agent-tool-row__state--err' : ''}`}>
+              {event.state === 'streaming' && typeof event.streamingCharCount === 'number' && event.streamingCharCount > 0
+                ? `${isZh ? '正在生成' : 'Streaming'} (${event.streamingCharCount.toLocaleString()} ${isZh ? '字' : 'chars'})`
+                : stateLabel(event.state, isZh)}
+            </span>
+          )}
+          {canRevert && (
+            <button
+              className="agent-tool-row__revert"
+              title={isZh ? '恢复到本次修改前的内容' : 'Restore the pre-edit content'}
+              onClick={(e) => {
+                e.stopPropagation()
+                onRevert(event.callId)
+              }}
+            >
+              {isZh ? '回退' : 'Revert'}
+            </button>
+          )}
+          {hasDetail && (
+            <span className={`agent-tool-row__chevron${showDetail ? ' agent-tool-row__chevron--open' : ''}`}>
+              <Icon name="chevron-right" size={11} />
+            </span>
+          )}
+        </div>
+      )}
       {event.state === 'pending-approval' && live && (
         <div className="agent-tool-row__actions">
           <button className="agent-tool-row__btn agent-tool-row__btn--allow" onClick={() => approve(true)}>
@@ -1416,12 +1418,6 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
     return () => document.removeEventListener('pointerdown', onPointerDown)
   }, [slashMenuOpen])
 
-  // The titlebar <select> is sized to the *selected* model name via a hidden
-  // mirror span — otherwise it sizes to the longest option and drifts
-  // off-center on wide windows (max-width in CSS still caps narrow ones).
-  const modelMeasureRef = React.useRef<HTMLSpanElement | null>(null)
-  const [modelSelectWidth, setModelSelectWidth] = React.useState(0)
-
   // Timing and performance metrics for the active/latest round
   const [turnMetrics, setTurnMetrics] = React.useState<{
     running: boolean
@@ -1500,14 +1496,6 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
     : modelsLoading
       ? (isZh ? '加载模型…' : 'Loading…')
       : (isZh ? '手动输入' : 'Manual')
-  React.useLayoutEffect(() => {
-    const el = modelMeasureRef.current
-    if (!el) return
-    // Sub-pixel text width (offsetWidth rounds down on fractional DPI) plus
-    // the select's fixed chrome: 9px left pad + 24px right pad (custom
-    // chevron) + 2px borders + 2px slack. Keep in sync with .titlebar__select.
-    setModelSelectWidth(Math.ceil(el.getBoundingClientRect().width) + 37)
-  }, [modelLabel])
 
   const activeRequestId = React.useRef<string | null>(null)
   const contentRef = React.useRef<HTMLDivElement>(null)
@@ -1654,7 +1642,7 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
     if (!modelMenuOpen) return
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('.titlebar__model')) return
+      if (target?.closest('.chat-model-wrap')) return
       setModelMenuOpen(false)
     }
     document.addEventListener('pointerdown', onPointerDown)
@@ -3661,155 +3649,180 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
     return () => clearTimeout(timer)
   }, [toast])
 
+  const activeProviderTemplate = React.useMemo(
+    () => settings.providerTemplates.find((tpl) => tpl.id === settings.activeProviderTemplateId),
+    [settings.providerTemplates, settings.activeProviderTemplateId]
+  )
+  const effectiveModel = selectedModel || settings.provider.model
+  const activeTopicTitle = React.useMemo(() => {
+    if (activeTopicId && !temporaryChat) {
+      const found = topics.find((tp) => tp.id === activeTopicId)?.title?.trim()
+      if (found) return found
+    }
+    const firstUser = chat.find((turn) => turn.role === 'user' && turn.text.trim())?.text.trim()
+    if (firstUser) {
+      const oneLine = firstUser.replace(/\s+/g, ' ')
+      return oneLine.length > 28 ? `${oneLine.slice(0, 28)}…` : oneLine
+    }
+    if (temporaryChat) return isZh ? '临时隐私聊天' : 'Temporary Chat'
+    return isZh ? '新对话' : 'New Chat'
+  }, [activeTopicId, temporaryChat, topics, chat, isZh])
+  const headerSubtitle = React.useMemo(() => {
+    const parts: string[] = []
+    if (agentEnabled && workingDir) {
+      parts.push(getProjectName(workingDir))
+    } else {
+      const providerName = activeProviderTemplate?.name?.trim()
+      if (providerName && providerName !== effectiveModel) parts.push(providerName)
+    }
+    if (effectiveModel) parts.push(effectiveModel)
+    return parts.join(' / ')
+  }, [agentEnabled, workingDir, activeProviderTemplate, effectiveModel])
+
   return (
-    <div className="action-window action-window--flex">
+    <div className="action-window action-window--flex action-window--chat">
       <div className="titlebar titlebar--left titlebar--chat">
-        <button
-          className={`icon${showHistory ? ' icon--active' : ''}`}
-          title={isZh ? '历史对话' : 'History'}
-          data-panel-toggle
-          onClick={() => setShowHistory((v) => !v)}
-        >
-          <Icon name="history" size={15} />
-        </button>
-        <button
-          className={`icon${showExtensions ? ' icon--active' : ''}`}
-          title={isZh ? '扩展：记忆 / Skills / MCP' : 'Extensions: memory / skills / MCP'}
-          data-panel-toggle
-          onClick={() => setShowExtensions((v) => !v)}
-        >
-          <Icon name="blocks" size={15} />
-        </button>
-        <button
-          className={`icon${temporaryChat ? ' icon--active icon--temporary' : ''}`}
-          title={isZh
-            ? (temporaryChat ? '隐私模式已开启（不保存记录，点击退出）' : '开启隐私模式（不保存记录）')
-            : (temporaryChat ? 'Privacy mode on (click to exit)' : 'Turn on privacy mode (not saved)')}
-          onClick={toggleTemporaryChat}
-        >
-          <Icon name="incognito" size={15} />
-        </button>
-        {/* Model selector: absolutely centered in the titlebar via CSS. Its
-            width tracks the *selected* name (measured via the hidden mirror
-            span). A custom dropdown (not <select>) so long /v1/models lists
-            can be filtered by typing. */}
-        <div className="titlebar__model">
+        <div className="chat-header__left">
           <button
-            className="titlebar__select"
-            style={modelSelectWidth ? { width: `${modelSelectWidth}px` } : undefined}
-            title={t('modelSwitch')}
-            disabled={modelsLoading}
-            onClick={() => {
-              setModelQuery('')
-              setModelMenuOpen((v) => !v)
-            }}
+            className={`icon chat-float-btn${showHistory ? ' icon--active' : ''}`}
+            title={isZh ? '历史对话' : 'History'}
+            data-panel-toggle
+            onClick={() => setShowHistory((v) => !v)}
           >
-            {modelLabel}
+            <Icon name="history" size={15} />
           </button>
-          {modelMenuOpen && (
-            <div className="model-menu">
-              <input
-                className="model-menu__search"
-                autoFocus
-                placeholder={isZh ? '搜索模型…' : 'Search models…'}
-                value={modelQuery}
-                onChange={(e) => setModelQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  // Keep Escape from bubbling to the window handler (closes
-                  // the chat window); Enter picks the first match.
-                  if (e.key === 'Escape') {
-                    e.stopPropagation()
-                    setModelMenuOpen(false)
-                  } else if (e.key === 'Enter' && filteredModels.length > 0) {
-                    e.preventDefault()
-                    chooseModel(filteredModels[0])
-                  }
-                }}
-              />
-              <div className="model-menu__list">
-                {filteredModels.length > 0 ? (
-                  filteredModels.map((m) => (
-                    <button
-                      key={m}
-                      className={`model-menu__item${m === selectedModel ? ' model-menu__item--active' : ''}`}
-                      title={m}
-                      onClick={() => chooseModel(m)}
-                    >
-                      <span className="model-menu__name">{m}</span>
-                      {m === selectedModel && <Icon name="check" size={13} />}
-                    </button>
-                  ))
-                ) : (
-                  <div className="model-menu__empty">
-                    {models.length === 0
-                      ? (isZh ? '未获取到模型列表，可在设置中手动填写' : 'No models — set one manually in settings')
-                      : (isZh ? '无匹配模型' : 'No matching model')}
-                  </div>
-                )}
-              </div>
+          {temporaryChat && (
+            <button
+              type="button"
+              className="chat-float-badge chat-float-badge--temporary"
+              title={isZh ? '隐私模式已开启（不保存记录，点击退出）' : 'Privacy mode on (click to exit)'}
+              onClick={toggleTemporaryChat}
+            >
+              <Icon name="incognito" size={13} />
+              <span>{isZh ? '隐私' : 'Private'}</span>
+            </button>
+          )}
+        </div>
+        <div className="chat-header__center">
+          <div className="chat-header__title" title={activeTopicTitle}>
+            {activeTopicTitle}
+          </div>
+          {headerSubtitle && (
+            <div
+              className="chat-header__sub"
+              title={agentEnabled && workingDir ? `${workingDir} / ${effectiveModel}` : headerSubtitle}
+            >
+              {headerSubtitle}
             </div>
           )}
         </div>
-        <span ref={modelMeasureRef} className="titlebar__select-measure" aria-hidden>
-          {modelLabel}
-        </span>
-        <div className="titlebar__spacer" />
-        <button className={pinned ? 'icon icon--active' : 'icon'} title={pinned ? t('unpin') : t('pin')} onClick={togglePin}>
-          <Icon name={pinned ? 'pin-off' : 'pin'} />
-        </button>
-        {!isMac && (
-          <>
-            <button className="icon" title={t('minimize')} onClick={() => window.assistantLite.windowControls.minimize()}>
-              <Icon name="minus" size={15} />
-            </button>
-            <button className="icon icon--close" title={t('close')} onClick={() => window.assistantLite.windowControls.close()}>
-              <Icon name="x" size={15} />
-            </button>
-          </>
-        )}
+        <div className="chat-float-pill">
+          <button
+            className={pinned ? 'icon icon--active' : 'icon'}
+            title={pinned ? t('unpin') : t('pin')}
+            onClick={togglePin}
+          >
+            <Icon name={pinned ? 'pin-off' : 'pin'} />
+          </button>
+          {!isMac && (
+            <>
+              <button
+                className="icon"
+                title={t('minimize')}
+                onClick={() => window.assistantLite.windowControls.minimize()}
+              >
+                <Icon name="minus" size={15} />
+              </button>
+              <button
+                className="icon icon--close"
+                title={t('close')}
+                onClick={() => window.assistantLite.windowControls.close()}
+              >
+                <Icon name="x" size={15} />
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
-      {/* History panel (slide-in overlay) */}
+      {/* History drawer (full-height slide-in overlay with scrim) */}
       {showHistory && (
-        <div className="chat-history-panel">
-          <div className="chat-history-panel__header">
-            <span>{isZh ? '历史对话' : 'History'}</span>
-            <button className="icon" onClick={() => setShowHistory(false)}>
-              <Icon name="x" size={14} />
-            </button>
-          </div>
-          {temporaryChat && (
-            <div className="chat-history-panel__temporary-badge">
-              <Icon name="incognito" size={14} />
-              <span>{isZh ? '当前处于临时聊天，本次对话不会存入历史' : 'Temporary mode active: chat is not saved'}</span>
+        <>
+          <div className="chat-drawer-scrim" onClick={() => setShowHistory(false)} aria-hidden="true" />
+          <div className="chat-history-panel">
+            <div className="chat-history-panel__header">
+              <span>{isZh ? '历史对话' : 'History'}</span>
+              <button className="icon" onClick={() => setShowHistory(false)}>
+                <Icon name="x" size={14} />
+              </button>
             </div>
-          )}
-          <div className="chat-history-panel__list">
-            {projects.length === 0 && generalTasks.length === 0 ? (
-              <div className="chat-history-panel__empty">
-                {isZh ? '暂无历史对话' : 'No conversations yet'}
+            {temporaryChat && (
+              <div className="chat-history-panel__temporary-badge">
+                <Icon name="incognito" size={14} />
+                <span>{isZh ? '当前处于临时聊天，本次对话不会存入历史' : 'Temporary mode active: chat is not saved'}</span>
               </div>
-            ) : (
-              <>
-                {projects.map((proj) => {
-                  const isExpanded = expandedProjects[proj.id] ?? false
-                  const displayTopics = isExpanded ? proj.topics : proj.topics.slice(0, 5)
-                  return (
-                    <div key={proj.id} className="chat-project-group">
-                      <div className="chat-project-header" title={proj.path}>
-                        <div className="chat-project-header__info">
-                          <Icon name="folder" size={13} />
-                          <span className="chat-project-header__name">{proj.name}</span>
+            )}
+            <div className="chat-history-panel__list">
+              {projects.length === 0 && generalTasks.length === 0 ? (
+                <div className="chat-history-panel__empty">
+                  {isZh ? '暂无历史对话' : 'No conversations yet'}
+                </div>
+              ) : (
+                <>
+                  {projects.map((proj) => {
+                    const isExpanded = expandedProjects[proj.id] ?? false
+                    const displayTopics = isExpanded ? proj.topics : proj.topics.slice(0, 5)
+                    return (
+                      <div key={proj.id} className="chat-project-group">
+                        <div className="chat-project-header" title={proj.path}>
+                          <div className="chat-project-header__info">
+                            <Icon name="folder" size={13} />
+                            <span className="chat-project-header__name">{proj.name}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="chat-project-header__add-btn"
+                            title={isZh ? '在当前项目中新建子话题' : 'New topic in project'}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              newChat({
+                                workingDir: proj.path,
+                                agentEnabled: true,
+                                searchEnabled
+                              })
+                            }}
+                          >
+                            <Icon name="plus" size={13} />
+                          </button>
                         </div>
+                        {displayTopics.map((topic) => renderTopicItem(topic))}
+                        {proj.topics.length > 5 && (
+                          <button
+                            type="button"
+                            className="chat-show-more-btn"
+                            onClick={() => setExpandedProjects((p) => ({ ...p, [proj.id]: !p[proj.id] }))}
+                          >
+                            <span>{isExpanded ? (isZh ? '收起' : 'Show less') : (isZh ? '显示更多' : 'Show more')}</span>
+                            <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} size={11} />
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })}
+
+                  {(generalTasks.length > 0 || projects.length > 0) && (
+                    <div className="chat-project-group">
+                      <div className="chat-section-header">
+                        <span>{isZh ? '任务' : 'Tasks'}</span>
                         <button
                           type="button"
                           className="chat-project-header__add-btn"
-                          title={isZh ? '在当前项目中新建子话题' : 'New topic in project'}
+                          title={isZh ? '新建普通对话（无工作区）' : 'New chat (no workspace)'}
                           onClick={(e) => {
                             e.stopPropagation()
                             newChat({
-                              workingDir: proj.path,
-                              agentEnabled: true,
+                              workingDir: null,
+                              agentEnabled: false,
                               searchEnabled
                             })
                           }}
@@ -3817,107 +3830,109 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
                           <Icon name="plus" size={13} />
                         </button>
                       </div>
-                      {displayTopics.map((topic) => renderTopicItem(topic))}
-                      {proj.topics.length > 5 && (
+                      {(expandedTasks ? generalTasks : generalTasks.slice(0, 5)).map((topic) => renderTopicItem(topic))}
+                      {generalTasks.length > 5 && (
                         <button
                           type="button"
                           className="chat-show-more-btn"
-                          onClick={() => setExpandedProjects((p) => ({ ...p, [proj.id]: !p[proj.id] }))}
+                          onClick={() => setExpandedTasks((v) => !v)}
                         >
-                          <span>{isExpanded ? (isZh ? '收起' : 'Show less') : (isZh ? '显示更多' : 'Show more')}</span>
-                          <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} size={11} />
+                          <span>{expandedTasks ? (isZh ? '收起' : 'Show less') : (isZh ? '显示更多' : 'Show more')}</span>
+                          <Icon name={expandedTasks ? 'chevron-down' : 'chevron-right'} size={11} />
                         </button>
                       )}
                     </div>
-                  )
-                })}
-
-                {(generalTasks.length > 0 || projects.length > 0) && (
-                  <div className="chat-project-group">
-                    <div className="chat-section-header">
-                      <span>{isZh ? '任务' : 'Tasks'}</span>
-                      <button
-                        type="button"
-                        className="chat-project-header__add-btn"
-                        title={isZh ? '新建普通对话（无工作区）' : 'New chat (no workspace)'}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          newChat({
-                            workingDir: null,
-                            agentEnabled: false,
-                            searchEnabled
-                          })
-                        }}
-                      >
-                        <Icon name="plus" size={13} />
-                      </button>
-                    </div>
-                    {(expandedTasks ? generalTasks : generalTasks.slice(0, 5)).map((topic) => renderTopicItem(topic))}
-                    {generalTasks.length > 5 && (
-                      <button
-                        type="button"
-                        className="chat-show-more-btn"
-                        onClick={() => setExpandedTasks((v) => !v)}
-                      >
-                        <span>{expandedTasks ? (isZh ? '收起' : 'Show less') : (isZh ? '显示更多' : 'Show more')}</span>
-                        <Icon name={expandedTasks ? 'chevron-down' : 'chevron-right'} size={11} />
-                      </button>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
+                  )}
+                </>
+              )}
+            </div>
+            <div className="chat-history-panel__footer">
+              <button
+                type="button"
+                className={`chat-history-panel__foot-btn${showExtensions ? ' is-active' : ''}`}
+                title={isZh ? '扩展：记忆 / Skills / MCP' : 'Extensions: memory / skills / MCP'}
+                data-panel-toggle
+                onClick={() => {
+                  setShowHistory(false)
+                  setShowExtensions(true)
+                }}
+              >
+                <Icon name="blocks" size={15} />
+                <span>{isZh ? '扩展与记忆' : 'Extensions'}</span>
+              </button>
+              <button
+                type="button"
+                className={`chat-history-panel__foot-btn${temporaryChat ? ' is-active is-temporary' : ''}`}
+                title={isZh
+                  ? (temporaryChat ? '隐私模式已开启（不保存记录，点击退出）' : '开启隐私模式（不保存记录）')
+                  : (temporaryChat ? 'Privacy mode on (click to exit)' : 'Turn on privacy mode (not saved)')}
+                onClick={toggleTemporaryChat}
+              >
+                <Icon name="incognito" size={15} />
+              </button>
+              <button
+                type="button"
+                className="chat-history-panel__foot-btn"
+                title={isZh ? '新对话' : 'New chat'}
+                onClick={() => {
+                  newChat()
+                  setShowHistory(false)
+                }}
+              >
+                <Icon name="new-topic" size={15} />
+              </button>
+            </div>
+            {topicMenu && (() => {
+              const topic = topics.find((t) => t.id === topicMenu.id)
+              if (!topic) return null
+              // Keep the menu inside the window — right-clicks near the bottom
+              // edge would otherwise push it out of view.
+              const left = Math.min(topicMenu.x, window.innerWidth - 150)
+              const top = Math.min(topicMenu.y, window.innerHeight - 150)
+              return (
+                <div className="chat-history-menu" style={{ left, top }}>
+                  <button
+                    onClick={() => {
+                      setTopicMenu(null)
+                      togglePinTopic(topic.id)
+                    }}
+                  >
+                    <Icon name={topic.isPinned ? 'pin-off' : 'pin'} size={13} />
+                    {topic.isPinned ? (isZh ? '取消置顶' : 'Unpin') : (isZh ? '置顶任务' : 'Pin task')}
+                  </button>
+                  <button
+                    onClick={() => {
+                      setTopicMenu(null)
+                      startRename(topic)
+                    }}
+                  >
+                    <Icon name="pencil" size={13} />
+                    {isZh ? '重命名' : 'Rename'}
+                  </button>
+                  <button
+                    onClick={() => {
+                      setTopicMenu(null)
+                      void exportTopic(topic)
+                    }}
+                  >
+                    <Icon name="download" size={13} />
+                    {isZh ? '导出 Markdown' : 'Export Markdown'}
+                  </button>
+                  <button
+                    className="chat-history-menu__danger"
+                    onClick={() => {
+                      setTopicMenu(null)
+                      deleteTopic(topic.id)
+                    }}
+                  >
+                    <Icon name="trash-2" size={13} />
+                    {isZh ? '删除' : 'Delete'}
+                  </button>
+                </div>
+              )
+            })()}
           </div>
-          {topicMenu && (() => {
-            const topic = topics.find((t) => t.id === topicMenu.id)
-            if (!topic) return null
-            // Keep the menu inside the window — right-clicks near the bottom
-            // edge would otherwise push it out of view.
-            const left = Math.min(topicMenu.x, window.innerWidth - 150)
-            const top = Math.min(topicMenu.y, window.innerHeight - 150)
-            return (
-              <div className="chat-history-menu" style={{ left, top }}>
-                <button
-                  onClick={() => {
-                    setTopicMenu(null)
-                    togglePinTopic(topic.id)
-                  }}
-                >
-                  <Icon name={topic.isPinned ? 'pin-off' : 'pin'} size={13} />
-                  {topic.isPinned ? (isZh ? '取消置顶' : 'Unpin') : (isZh ? '置顶任务' : 'Pin task')}
-                </button>
-                <button
-                  onClick={() => {
-                    setTopicMenu(null)
-                    startRename(topic)
-                  }}
-                >
-                  <Icon name="pencil" size={13} />
-                  {isZh ? '重命名' : 'Rename'}
-                </button>
-                <button
-                  onClick={() => {
-                    setTopicMenu(null)
-                    void exportTopic(topic)
-                  }}
-                >
-                  <Icon name="download" size={13} />
-                  {isZh ? '导出 Markdown' : 'Export Markdown'}
-                </button>
-                <button
-                  className="chat-history-menu__danger"
-                  onClick={() => {
-                    setTopicMenu(null)
-                    deleteTopic(topic.id)
-                  }}
-                >
-                  <Icon name="trash-2" size={13} />
-                  {isZh ? '删除' : 'Delete'}
-                </button>
-              </div>
-            )
-          })()}
-        </div>
+        </>
       )}
 
       <div className="content chat-content" ref={contentRef}>
@@ -4180,11 +4195,28 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
             }
             const isLastAssistant = index === chat.length - 1
             const showMessageActions = !turn.pending
+            const hasTurnStats = isLastAssistant && !!turnMetrics && (turnMetrics.running || !!turnMetrics.durationStr)
+            const liveTurnStats = hasTurnStats && !!turn.pending && turnMetrics.running
+            const settledTurnStats = hasTurnStats && !turn.pending && !turnMetrics.running && !!turnMetrics.durationStr
+            const turnStatsTitle = hasTurnStats
+              ? isZh
+                ? `本轮生成性能统计\n总计耗时：${turnMetrics.durationStr ?? `${turnMetrics.liveSeconds}s`}${turnMetrics.firstTokenLatencySec ? `\n首字延迟 (TTFT)：${turnMetrics.firstTokenLatencySec}s` : ''}${turnMetrics.speedTokPerSec ? `\n输出速率：${turnMetrics.speedTokPerSec} tok/s` : ''}${turnMetrics.completionTokens ? `\n生成词数：${turnMetrics.completionTokens} tokens` : ''}`
+                : `Turn metrics\nDuration: ${turnMetrics.durationStr ?? `${turnMetrics.liveSeconds}s`}${turnMetrics.firstTokenLatencySec ? `\nTTFT: ${turnMetrics.firstTokenLatencySec}s` : ''}${turnMetrics.speedTokPerSec ? `\nSpeed: ${turnMetrics.speedTokPerSec} tok/s` : ''}${turnMetrics.completionTokens ? `\nTokens: ${turnMetrics.completionTokens}` : ''}`
+              : undefined
             return (
               <div key={turn.id ?? index} className="result markdown-body" style={{ position: 'relative' }}>
                 <AssistantTurnBody turn={turn} isZh={isZh} t={t} onRevert={revertTool} />
+                {liveTurnStats && (
+                  <div className="chat-turn-stats chat-turn-stats--live" title={turnStatsTitle}>
+                    <span className="chat-turn-stats__dot" aria-hidden="true" />
+                    <span>
+                      {isZh ? '生成中' : 'Generating'}{' '}
+                      {Math.floor(turnMetrics.liveSeconds / 60)}:{String(turnMetrics.liveSeconds % 60).padStart(2, '0')}
+                    </span>
+                  </div>
+                )}
                 {showMessageActions && (
-                  <div className="chat-msg-actions">
+                  <div className={`chat-msg-actions${settledTurnStats ? ' chat-msg-actions--has-stats' : ''}`}>
                     <button
                       type="button"
                       onClick={() => copyTurnText(turn.id ?? `asst-${index}`, stripForgedRecap(turn.text))}
@@ -4202,6 +4234,38 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
                       >
                         <Icon name="undo-2" size={13} />
                       </button>
+                    )}
+                    {settledTurnStats && (
+                      <span className="chat-turn-stats" title={turnStatsTitle}>
+                        <span>{turnMetrics.durationStr}</span>
+                        {turnMetrics.firstTokenLatencySec !== null && (
+                          <span className="chat-turn-stats__ttf">
+                            <span className="chat-turn-stats__sep">·</span>{' '}
+                            ttf <span className="chat-turn-stats__num">{turnMetrics.firstTokenLatencySec}s</span>
+                          </span>
+                        )}
+                        {turnMetrics.speedTokPerSec !== null && turnMetrics.speedTokPerSec > 0 && (
+                          <>
+                            <span className="chat-turn-stats__sep">·</span>
+                            <span className="chat-turn-stats__accent">
+                              {turnMetrics.speedTokPerSec} tok/s
+                            </span>
+                          </>
+                        )}
+                        {turnMetrics.completionTokens > 0 && (
+                          <>
+                            <span className="chat-turn-stats__sep">·</span>
+                            <span>
+                              <span className="chat-turn-stats__num">
+                                {turnMetrics.completionTokens >= 1000
+                                  ? `${(turnMetrics.completionTokens / 1000).toFixed(1)}k`
+                                  : turnMetrics.completionTokens}
+                              </span>{' '}
+                              tok
+                            </span>
+                          </>
+                        )}
+                      </span>
                     )}
                   </div>
                 )}
@@ -4251,7 +4315,8 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
         />
       )}
 
-      <div className={`chat-input${temporaryChat ? ' chat-input--temporary' : ''}`}>
+      <div className="chat-composer-dock">
+        <div className={`chat-input${temporaryChat ? ' chat-input--temporary' : ''}`}>
         {slashMenuOpen && (
           <div
             className="chat-slash-menu"
@@ -4433,6 +4498,79 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
         />
         <div className="chat-input__bar">
           <div className="chat-input__toolbar">
+          <div className="chat-model-wrap">
+            <button
+              type="button"
+              className={`chat-input__tool chat-model-btn${modelMenuOpen ? ' chat-input__tool--active' : ''}`}
+              title={`${modelLabel} · ${t('modelSwitch')}`}
+              aria-label={`${modelLabel} · ${t('modelSwitch')}`}
+              disabled={modelsLoading}
+              onClick={() => {
+                setModelQuery('')
+                setModelMenuOpen((v) => !v)
+              }}
+            >
+              <ModelBrandIcon
+                model={effectiveModel}
+                providerName={activeProviderTemplate?.name}
+                baseUrl={settings.provider.baseUrl}
+                apiType={settings.provider.apiType}
+                size={17}
+              />
+            </button>
+            {modelMenuOpen && (
+              <div className="model-menu model-menu--composer">
+                <input
+                  className="model-menu__search"
+                  autoFocus
+                  placeholder={isZh ? '搜索模型…' : 'Search models…'}
+                  value={modelQuery}
+                  onChange={(e) => setModelQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    // Keep Escape from bubbling to the window handler (closes
+                    // the chat window); Enter picks the first match.
+                    if (e.key === 'Escape') {
+                      e.stopPropagation()
+                      setModelMenuOpen(false)
+                    } else if (e.key === 'Enter' && filteredModels.length > 0) {
+                      e.preventDefault()
+                      chooseModel(filteredModels[0])
+                    }
+                  }}
+                />
+                <div className="model-menu__list">
+                  {filteredModels.length > 0 ? (
+                    filteredModels.map((m) => (
+                      <button
+                        key={m}
+                        className={`model-menu__item${m === selectedModel ? ' model-menu__item--active' : ''}`}
+                        title={m}
+                        onClick={() => chooseModel(m)}
+                      >
+                        <span className="model-menu__left">
+                          <ModelBrandIcon
+                            model={m}
+                            providerName={activeProviderTemplate?.name}
+                            baseUrl={settings.provider.baseUrl}
+                            apiType={settings.provider.apiType}
+                            size={14}
+                          />
+                          <span className="model-menu__name">{m}</span>
+                        </span>
+                        {m === selectedModel && <Icon name="check" size={13} />}
+                      </button>
+                    ))
+                  ) : (
+                    <div className="model-menu__empty">
+                      {models.length === 0
+                        ? (isZh ? '未获取到模型列表，可在设置中手动填写' : 'No models — set one manually in settings')
+                        : (isZh ? '无匹配模型' : 'No matching model')}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
           <button
             className={`chat-input__tool${searchEnabled ? ' chat-input__tool--active' : ''}`}
             title={isZh ? (searchEnabled ? '联网搜索已开启' : '联网搜索已关闭') : (searchEnabled ? 'Web search on' : 'Web search off')}
@@ -4470,160 +4608,113 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
             <Icon name="new-topic" size={16} />
           </button>
         </div>
-          <div className="chat-input__spacer" />
-          {turnMetrics && (turnMetrics.running || turnMetrics.durationStr) && (
-            <StatusChip
-              tone="neutral"
-              className="chat-stats-pill"
-              title={
-                isZh
-                  ? `本轮生成性能统计\n总计耗时：${turnMetrics.durationStr ?? `${turnMetrics.liveSeconds}s`}${turnMetrics.firstTokenLatencySec ? `\n首字延迟 (TTFT)：${turnMetrics.firstTokenLatencySec}s` : ''}${turnMetrics.speedTokPerSec ? `\n输出速率：${turnMetrics.speedTokPerSec} tok/s` : ''}${turnMetrics.completionTokens ? `\n生成词数：${turnMetrics.completionTokens} tokens` : ''}`
-                  : `Turn metrics\nDuration: ${turnMetrics.durationStr ?? `${turnMetrics.liveSeconds}s`}${turnMetrics.firstTokenLatencySec ? `\nTTFT: ${turnMetrics.firstTokenLatencySec}s` : ''}${turnMetrics.speedTokPerSec ? `\nSpeed: ${turnMetrics.speedTokPerSec} tok/s` : ''}${turnMetrics.completionTokens ? `\nTokens: ${turnMetrics.completionTokens}` : ''}`
-              }
-            >
-              {turnMetrics.running ? (
-                <span>
-                  {isZh ? '生成中' : 'Generating'}{' '}
-                  {Math.floor(turnMetrics.liveSeconds / 60)}:{String(turnMetrics.liveSeconds % 60).padStart(2, '0')}
-                </span>
-              ) : (
-                <>
-                  <span>{turnMetrics.durationStr}</span>
-                  {turnMetrics.firstTokenLatencySec !== null && (
-                    <span className="chat-stats-pill__ttf">
-                      <span className="chat-stats-pill__sep">·</span>{' '}
-                      ttf <span className="chat-stats-pill__num">{turnMetrics.firstTokenLatencySec}s</span>
-                    </span>
-                  )}
-                  {turnMetrics.speedTokPerSec !== null && turnMetrics.speedTokPerSec > 0 && (
-                    <>
-                      <span className="chat-stats-pill__sep">·</span>
-                      <span className="chat-stats-pill__accent">
-                        {turnMetrics.speedTokPerSec} tok/s
-                      </span>
-                    </>
-                  )}
-                  {turnMetrics.completionTokens > 0 && (
-                    <>
-                      <span className="chat-stats-pill__sep">·</span>
-                      <span>
-                        <span className="chat-stats-pill__num">
-                          {turnMetrics.completionTokens >= 1000
-                            ? `${(turnMetrics.completionTokens / 1000).toFixed(1)}k`
-                            : turnMetrics.completionTokens}
-                        </span>{' '}
-                        tok
-                      </span>
-                    </>
-                  )}
-                </>
+          <div className="chat-input__actions">
+            <div className="chat-reasoning-wrap" ref={reasoningWrapRef}>
+              <button
+                type="button"
+                className={`chat-reasoning-btn${reasoningMode === 'off' ? ' chat-reasoning-btn--off' : ''}`}
+                title={isZh ? `思考强度：${reasoningLabel}（点击切换）` : `Reasoning: ${reasoningLabel} (click to change)`}
+                aria-label={isZh ? '思考强度' : 'Reasoning intensity'}
+                onClick={() => setShowReasoningMenu((v) => !v)}
+              >
+                <Icon name="brain" size={15} />
+                <span>{reasoningLabel}</span>
+                <Icon name="chevron-down" size={12} />
+              </button>
+              {showReasoningMenu && (
+                <div className="chat-reasoning-menu" role="menu">
+                  {REASONING_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`chat-reasoning-item${reasoningMode === opt.value ? ' chat-reasoning-item--active' : ''}`}
+                      onClick={() => {
+                        setShowReasoningMenu(false)
+                        void window.assistantLite.settings.update({ provider: { reasoning: opt.value } })
+                      }}
+                    >
+                      <span>{isZh ? opt.zh : opt.en}</span>
+                      {reasoningMode === opt.value && <Icon name="check" size={12} />}
+                    </button>
+                  ))}
+                </div>
               )}
-            </StatusChip>
-          )}
-          <div className="chat-reasoning-wrap" ref={reasoningWrapRef}>
-            <button
-              type="button"
-              className={`chat-reasoning-btn${reasoningMode === 'off' ? ' chat-reasoning-btn--off' : ''}`}
-              title={isZh ? `思考强度：${reasoningLabel}（点击切换）` : `Reasoning: ${reasoningLabel} (click to change)`}
-              aria-label={isZh ? '思考强度' : 'Reasoning intensity'}
-              onClick={() => setShowReasoningMenu((v) => !v)}
-            >
-              <Icon name="brain" size={15} />
-              <span>{reasoningLabel}</span>
-              <Icon name="chevron-down" size={12} />
-            </button>
-            {showReasoningMenu && (
-              <div className="chat-reasoning-menu" role="menu">
-                {REASONING_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    className={`chat-reasoning-item${reasoningMode === opt.value ? ' chat-reasoning-item--active' : ''}`}
-                    onClick={() => {
-                      setShowReasoningMenu(false)
-                      void window.assistantLite.settings.update({ provider: { reasoning: opt.value } })
-                    }}
-                  >
-                    <span>{isZh ? opt.zh : opt.en}</span>
-                    {reasoningMode === opt.value && <Icon name="check" size={12} />}
-                  </button>
-                ))}
-              </div>
+            </div>
+            {chat.length > 0 && (() => {
+              // Ring fill reflects provider-reported context usage. The actual
+              // pre-send decision also has a replay-token estimate when this is
+              // unavailable, but never falls back to a character threshold.
+              const covered = compactRef.current?.covered ?? 0
+              const ratio = contextUsage !== null
+                ? Math.min(1, contextUsage / compactTriggerTokens(settings.contextWindowTokens))
+                : 0
+              const rounds = chat.filter((turn) => turn.role === 'user').length
+              const pct = Math.round(ratio * 100)
+              const canCompact = chat.length > covered && !loading && !isCompacting
+              const baseTip =
+                contextUsage !== null
+                  ? isZh
+                    ? `已进行 ${rounds} 轮 · 上下文 ${formatTokens(contextUsage)}/${formatTokens(compactTriggerTokens(settings.contextWindowTokens))} tokens（${pct}%）${covered > 0 ? ` · 已压进摘要 ${covered} 条` : ''}`
+                    : `${rounds} round${rounds === 1 ? '' : 's'} · context ${formatTokens(contextUsage)}/${formatTokens(compactTriggerTokens(settings.contextWindowTokens))} tokens (${pct}%)${covered > 0 ? ` · ${covered} in recap` : ''}`
+                  : isZh
+                    ? `已进行 ${rounds} 轮 · 上下文将在下次发送时按 token 计算${covered > 0 ? ` · 已压进摘要 ${covered} 条` : ''}`
+                    : `${rounds} round${rounds === 1 ? '' : 's'} · context will be token-estimated on the next send${covered > 0 ? ` · ${covered} in recap` : ''}`
+              const tip = canCompact
+                ? `${baseTip} · ${isZh ? '点击立即压缩上下文' : 'Click to compress context'}`
+                : isCompacting
+                  ? (isZh ? '正在压缩较早的对话…' : 'Compressing earlier messages…')
+                  : baseTip
+              const C = 2 * Math.PI * 6
+              return (
+                <div
+                  className={`chat-context-ring${canCompact ? ' chat-context-ring--clickable' : ''}${ratio >= 0.85 ? ' chat-context-ring--warn' : ''}`}
+                  title={tip}
+                  aria-label={tip}
+                  onClick={canCompact ? () => void handleManualCompact() : undefined}
+                  role={canCompact ? 'button' : undefined}
+                  tabIndex={canCompact ? 0 : undefined}
+                  onKeyDown={canCompact ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      void handleManualCompact()
+                    }
+                  } : undefined}
+                >
+                  <svg width="15" height="15" viewBox="0 0 16 16">
+                    <circle cx="8" cy="8" r="6" fill="none" stroke="var(--divider)" strokeWidth="2" />
+                    <circle
+                      cx="8"
+                      cy="8"
+                      r="6"
+                      fill="none"
+                      stroke={ratio >= 0.85 ? 'var(--status-warn)' : 'var(--accent)'}
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeDasharray={`${Math.max(ratio, 0.03) * C} ${C}`}
+                      transform="rotate(-90 8 8)"
+                    />
+                  </svg>
+                </div>
+              )
+            })()}
+            {loading ? (
+              <button
+                className="chat-input__btn chat-input__btn--stop"
+                onClick={stop}
+                title={isZh ? '中断生成' : 'Stop generating'}>
+                <Icon name="square" size={14} />
+              </button>
+            ) : (
+              <button
+                className="chat-input__btn chat-input__btn--send"
+                onClick={submit}
+                disabled={!input.trim() && !pendingImages.length && !pendingFiles.length}
+                title={isZh ? '发送' : 'Send'}>
+                <Icon name="arrow-up" size={16} />
+              </button>
             )}
           </div>
-          {chat.length > 0 && (() => {
-            // Ring fill reflects provider-reported context usage. The actual
-            // pre-send decision also has a replay-token estimate when this is
-            // unavailable, but never falls back to a character threshold.
-            const covered = compactRef.current?.covered ?? 0
-            const ratio = contextUsage !== null
-              ? Math.min(1, contextUsage / compactTriggerTokens(settings.contextWindowTokens))
-              : 0
-            const rounds = chat.filter((turn) => turn.role === 'user').length
-            const pct = Math.round(ratio * 100)
-            const canCompact = chat.length > covered && !loading && !isCompacting
-            const baseTip =
-              contextUsage !== null
-                ? isZh
-                  ? `已进行 ${rounds} 轮 · 上下文 ${formatTokens(contextUsage)}/${formatTokens(compactTriggerTokens(settings.contextWindowTokens))} tokens（${pct}%）${covered > 0 ? ` · 已压进摘要 ${covered} 条` : ''}`
-                  : `${rounds} round${rounds === 1 ? '' : 's'} · context ${formatTokens(contextUsage)}/${formatTokens(compactTriggerTokens(settings.contextWindowTokens))} tokens (${pct}%)${covered > 0 ? ` · ${covered} in recap` : ''}`
-                : isZh
-                  ? `已进行 ${rounds} 轮 · 上下文将在下次发送时按 token 计算${covered > 0 ? ` · 已压进摘要 ${covered} 条` : ''}`
-                  : `${rounds} round${rounds === 1 ? '' : 's'} · context will be token-estimated on the next send${covered > 0 ? ` · ${covered} in recap` : ''}`
-            const tip = canCompact
-              ? `${baseTip} · ${isZh ? '点击立即压缩上下文' : 'Click to compress context'}`
-              : isCompacting
-                ? (isZh ? '正在压缩较早的对话…' : 'Compressing earlier messages…')
-                : baseTip
-            const C = 2 * Math.PI * 6
-            return (
-              <div
-                className={`chat-context-ring${canCompact ? ' chat-context-ring--clickable' : ''}${ratio >= 0.85 ? ' chat-context-ring--warn' : ''}`}
-                title={tip}
-                aria-label={tip}
-                onClick={canCompact ? () => void handleManualCompact() : undefined}
-                role={canCompact ? 'button' : undefined}
-                tabIndex={canCompact ? 0 : undefined}
-                onKeyDown={canCompact ? (e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    void handleManualCompact()
-                  }
-                } : undefined}
-              >
-                <svg width="15" height="15" viewBox="0 0 16 16">
-                  <circle cx="8" cy="8" r="6" fill="none" stroke="var(--divider)" strokeWidth="2" />
-                  <circle
-                    cx="8"
-                    cy="8"
-                    r="6"
-                    fill="none"
-                    stroke={ratio >= 0.85 ? 'var(--status-warn)' : 'var(--accent)'}
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeDasharray={`${Math.max(ratio, 0.03) * C} ${C}`}
-                    transform="rotate(-90 8 8)"
-                  />
-                </svg>
-              </div>
-            )
-          })()}
-          {loading ? (
-            <button
-              className="chat-input__btn chat-input__btn--stop"
-              onClick={stop}
-              title={isZh ? '中断生成' : 'Stop generating'}>
-              <Icon name="square" size={14} />
-            </button>
-          ) : (
-            <button
-              className="chat-input__btn chat-input__btn--send"
-              onClick={submit}
-              disabled={!input.trim() && !pendingImages.length && !pendingFiles.length}
-              title={isZh ? '发送' : 'Send'}>
-              <Icon name="arrow-up" size={16} />
-            </button>
-          )}
+        </div>
         </div>
       </div>
       {compactNotice && (

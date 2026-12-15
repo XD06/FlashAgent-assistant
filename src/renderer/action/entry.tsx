@@ -74,22 +74,26 @@ function Titlebar({
 }) {
   return (
     <div className="titlebar titlebar--left">
-      <Icon name={icon} />
-      <strong>{title}</strong>
-      {extra}
-      <button className={pinned ? 'icon icon--active' : 'icon'} title={pinned ? t('unpin') : t('pin')} onClick={togglePin}>
-        <Icon name={pinned ? 'pin-off' : 'pin'} />
-      </button>
-      {!isMac && (
-        <>
-          <button className="icon" title={t('minimize')} onClick={() => window.assistantLite.windowControls.minimize()}>
-            <Icon name="minus" size={15} />
-          </button>
-          <button className="icon icon--close" title={t('close')} onClick={() => window.assistantLite.windowControls.close()}>
-            <Icon name="x" size={15} />
-          </button>
-        </>
-      )}
+      <div className="sub-title-pill">
+        <Icon name={icon} size={14} />
+        <strong>{title}</strong>
+      </div>
+      <div className="chat-float-pill">
+        {extra}
+        <button className={pinned ? 'icon icon--active' : 'icon'} title={pinned ? t('unpin') : t('pin')} onClick={togglePin}>
+          <Icon name={pinned ? 'pin-off' : 'pin'} />
+        </button>
+        {!isMac && (
+          <>
+            <button className="icon" title={t('minimize')} onClick={() => window.assistantLite.windowControls.minimize()}>
+              <Icon name="minus" size={15} />
+            </button>
+            <button className="icon icon--close" title={t('close')} onClick={() => window.assistantLite.windowControls.close()}>
+              <Icon name="x" size={15} />
+            </button>
+          </>
+        )}
+      </div>
     </div>
   )
 }

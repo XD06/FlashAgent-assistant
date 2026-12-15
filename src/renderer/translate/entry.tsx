@@ -1134,23 +1134,27 @@ function TranslateWindow() {
   return (
     <div ref={windowRef} className="action-window action-window--flex translate-window">
       <div className="titlebar titlebar--left fa-tr-titlebar">
-        <Icon name="languages" />
-        <strong>{t('trTitle')}</strong>
+        <div className="sub-title-pill">
+          <Icon name="languages" size={14} />
+          <strong>{t('trTitle')}</strong>
+        </div>
         {notice && <span className="tr-notice">{notice}</span>}
         <div className="titlebar__spacer" />
-        <button className={pinned ? 'icon icon--active' : 'icon'} title={pinned ? t('unpin') : t('pin')} onClick={togglePin}>
-          <Icon name={pinned ? 'pin-off' : 'pin'} />
-        </button>
-        {!isMac && (
-          <>
-            <button className="icon" title={t('minimize')} onClick={() => window.assistantLite.windowControls.minimize()}>
-              <Icon name="minus" size={15} />
-            </button>
-            <button className="icon icon--close" title={t('close')} onClick={() => window.assistantLite.windowControls.close()}>
-              <Icon name="x" size={15} />
-            </button>
-          </>
-        )}
+        <div className="chat-float-pill">
+          <button className={pinned ? 'icon icon--active' : 'icon'} title={pinned ? t('unpin') : t('pin')} onClick={togglePin}>
+            <Icon name={pinned ? 'pin-off' : 'pin'} />
+          </button>
+          {!isMac && (
+            <>
+              <button className="icon" title={t('minimize')} onClick={() => window.assistantLite.windowControls.minimize()}>
+                <Icon name="minus" size={15} />
+              </button>
+              <button className="icon icon--close" title={t('close')} onClick={() => window.assistantLite.windowControls.close()}>
+                <Icon name="x" size={15} />
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       <div className="content tr-body">

@@ -1,5 +1,6 @@
 import React from 'react'
 import { Icon } from '../icons'
+import { resolveAskUserOptionMeta } from './askUserMeta'
 import type { AgentToolState, AskUserAnswer, AskUserPrompt } from '../../shared/types'
 
 export interface AskUserCardProps {
@@ -92,14 +93,39 @@ export const AskUserCard: React.FC<AskUserCardProps> = React.memo(function AskUs
 
   return (
     <div className={`ask-user-card${interactive ? ' ask-user-card--live' : ' ask-user-card--settled'}`}>
-      <div className="ask-user-question-row">
-        <span className="ask-user-question">{prompt.question}</span>
-        {prompt.options.length > 0 && (
-          <span className="ask-user-mode-badge">
-            {prompt.multiSelect ? (isZh ? '多选' : 'Multi') : isZh ? '单选' : 'Single'}
-          </span>
-        )}
-      </div>
+      {interactive ? (
+        <>
+          <div className="ask-user-header">
+            <div className="ask-user-header__left">
+              <span className="ask-user-header__icon" aria-hidden="true">
+                <Icon name="circle-help" size={11.5} />
+              </span>
+              <span className="ask-user-header__title">{isZh ? '需要确认' : 'Input needed'}</span>
+            </div>
+            <div className="ask-user-header__meta">
+              {prompt.options.length > 0 && (
+                <span className="ask-user-mode-badge">
+                  {prompt.multiSelect ? (isZh ? '多选' : 'Multi') : isZh ? '单选' : 'Single'}
+                </span>
+              )}
+              <span className="ask-user-live-status">
+                <span className="ask-user-live-dot" aria-hidden="true" />
+                <span>{isZh ? '等待回答' : 'Awaiting reply'}</span>
+              </span>
+            </div>
+          </div>
+          <div className="ask-user-question">{prompt.question}</div>
+        </>
+      ) : (
+        <div className="ask-user-question-row">
+          <span className="ask-user-question">{prompt.question}</span>
+          {prompt.options.length > 0 && (
+            <span className="ask-user-mode-badge">
+              {prompt.multiSelect ? (isZh ? '多选' : 'Multi') : isZh ? '单选' : 'Single'}
+            </span>
+          )}
+        </div>
+      )}
 
       {prompt.options.length > 0 && (
         <div
@@ -109,21 +135,30 @@ export const AskUserCard: React.FC<AskUserCardProps> = React.memo(function AskUs
         >
           {prompt.options.map((opt) => {
             const checked = interactive ? selected.includes(opt.label) : settledSelectedSet.has(opt.label)
+            const meta = resolveAskUserOptionMeta(opt)
             return (
               <button
                 key={opt.label}
                 type="button"
                 role={prompt.multiSelect ? 'checkbox' : 'radio'}
                 aria-checked={checked}
-                className={`ask-user-opt${checked ? ' is-selected' : ''}${prompt.multiSelect ? ' is-multi' : ''}`}
+                className={`ask-user-opt${checked ? ' is-selected' : ''}${meta.isRecommended ? ' is-recommended' : ''}${prompt.multiSelect ? ' is-multi' : ''}`}
                 disabled={!interactive || submitting}
                 onClick={() => toggleOption(opt.label)}
               >
                 <span className="ask-user-opt-indicator" aria-hidden="true">
-                  {checked && <Icon name="check" size={11} />}
+                  {checked && <Icon name="check" size={9.5} />}
                 </span>
                 <span className="ask-user-opt-content">
-                  <span className="ask-user-opt-label">{opt.label}</span>
+                  <span className="ask-user-opt-head">
+                    <span className="ask-user-opt-label">{meta.displayLabel}</span>
+                    {meta.isRecommended && (
+                      <span className="ask-user-opt-rec">
+                        <Icon name="sparkles" size={9.5} />
+                        <span>{isZh ? '推荐' : 'Recommended'}</span>
+                      </span>
+                    )}
+                  </span>
                   {opt.description && <span className="ask-user-opt-desc">{opt.description}</span>}
                 </span>
               </button>
@@ -137,7 +172,7 @@ export const AskUserCard: React.FC<AskUserCardProps> = React.memo(function AskUs
           {prompt.allowCustom && (
             <input
               type="text"
-              className="ask-user-input"
+              className={`ask-user-input${prompt.options.length > 0 ? ' ask-user-input--secondary' : ''}`}
               value={customText}
               disabled={submitting}
               onChange={(e) => {
@@ -185,7 +220,8 @@ export const AskUserCard: React.FC<AskUserCardProps> = React.memo(function AskUs
           {answer ? (
             answer.answered ? (
               <>
-                <span className="ask-user-settled-label">{isZh ? '已选择：' : 'Answered: '}</span>
+                <Icon name="check" size={12} />
+                <span className="ask-user-settled-label">{isZh ? '已回答：' : 'Answered: '}</span>
                 <span className="ask-user-settled-value">
                   {[
                     ...(answer.selectedOptions ?? []),

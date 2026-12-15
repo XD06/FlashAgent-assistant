@@ -328,6 +328,7 @@ export interface TodoItem {
 export interface AskUserOption {
   label: string
   description?: string
+  recommended?: boolean
 }
 
 export interface AskUserPrompt {
