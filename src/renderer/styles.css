@@ -5428,6 +5428,12 @@ html[data-chat-color='minimal'] .agent-process-trace--has-error .agent-process-t
   white-space: nowrap;
   font-weight: 580;
 }
+.agent-process-trace__duration {
+  color: var(--muted);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
 .agent-process-trace__body {
   margin: 4px 0 8px 7px;
   padding-left: 11px;
@@ -7583,6 +7589,16 @@ html[data-theme='dark'] .chat-baseline-nav__item--active .chat-baseline-nav__tic
   margin-top: 6px;
   justify-content: flex-start;
   opacity: 0.86;
+}
+
+/* 底部统计行：居中显示（ttf / tok/s / tok），总耗时只出现在上方“已完成”折叠条 */
+.chat-turn-stats--footer {
+  display: flex;
+  margin-left: 0;
+  margin-top: 6px;
+  width: 100%;
+  justify-content: center;
+  text-align: center;
 }
 
 .chat-turn-stats__dot {

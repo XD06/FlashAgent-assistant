@@ -26,6 +26,17 @@ import {
   type TurnBlock
 } from './turnCollapse'
 import { ThinkingBlock } from './ThinkingBlock'
+import {
+  createTurnMetricsAcc,
+  currentFirstTokenLatencySec,
+  finalizeTurnMetrics,
+  markTurnDispatched,
+  pauseTurnStreaming,
+  recordToolArgStream,
+  recordTurnDelta,
+  recordTurnUsage,
+  type TurnMetricsAcc
+} from './turnMetrics'
 import { ExtensionsPanel, type ExtensionsPanelTab } from './ExtensionsPanel'
 import { AskUserCard } from './AskUserCard'
 import {
@@ -1073,11 +1084,14 @@ function AgentToolGroup({
 function TurnProcessTrace({
   prefix,
   isZh,
-  renderBlock
+  renderBlock,
+  durationText
 }: {
   prefix: TurnBlock[]
   isZh: boolean
   renderBlock: (block: TurnBlock, blockIndex: number, blockList: readonly TurnBlock[]) => React.ReactNode
+  /** 总耗时（如 1m 43s），只展示在折叠统计条里，不在底部重复。 */
+  durationText?: string
 }) {
   const [open, setOpen] = React.useState(false)
   const summary = React.useMemo(() => summarizeProcessFold(prefix, isZh), [prefix, isZh])
@@ -1099,7 +1113,10 @@ function TurnProcessTrace({
         <span className="agent-process-trace__badge" aria-hidden="true">
           <Icon name="bolt" size={12} />
         </span>
-        <span className="agent-process-trace__title">{summary.label}</span>
+        <span className="agent-process-trace__title">
+          {summary.label}
+          {durationText && <span className="agent-process-trace__duration"> · {durationText}</span>}
+        </span>
         {summary.diff && (
           <span className="agent-tool-row__diffstats">
             {summary.diff.added > 0 && <span className="agent-tool-row__stat-add">+{summary.diff.added}</span>}
@@ -1145,12 +1162,14 @@ const AssistantTurnBody = React.memo(function AssistantTurnBody({
   turn,
   isZh,
   t,
-  onRevert
+  onRevert,
+  durationText
 }: {
   turn: ChatTurn
   isZh: boolean
   t: (key: string) => string
   onRevert: (callId: string) => void
+  durationText?: string
 }) {
   const blocks: TurnBlock[] = turn.blocks?.length
     ? turn.blocks
@@ -1213,7 +1232,7 @@ const AssistantTurnBody = React.memo(function AssistantTurnBody({
       )}
       {fold ? (
         <>
-          <TurnProcessTrace prefix={fold.prefix} isZh={isZh} renderBlock={renderBlock} />
+          <TurnProcessTrace prefix={fold.prefix} isZh={isZh} renderBlock={renderBlock} durationText={durationText} />
           {fold.tail.map((block, index) => renderBlock(block, index, fold.tail))}
         </>
       ) : (
@@ -1429,7 +1448,11 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
     speedTokPerSec: number | null
     firstTokenLatencySec: number | null
     durationStr: string | null
+    generationSec: number | null
+    tokenSource: 'usage' | 'estimate' | null
   } | null>(null)
+  // 累加器放 ref：每个流式分片都要更新，但只有首 token / usage / 结束才需要重渲染。
+  const turnMetricsAccRef = React.useRef<TurnMetricsAcc | null>(null)
 
   // Ticking timer while running
   React.useEffect(() => {
@@ -2400,15 +2423,20 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
       const isCurrentTopic = targetTopicId ? targetTopicId === activeTopicIdRef.current : reqId === activeRequestId.current
 
       if (isCurrentTopic) {
+        const metricsAcc = turnMetricsAccRef.current
+        const metricsNow = Date.now()
+        const publishFirstToken = (acc: TurnMetricsAcc): void => {
+          const firstTokenTime = acc.firstTokenAt
+          const firstTokenLatencySec = currentFirstTokenLatencySec(acc)
+          setTurnMetrics((prev) => (prev ? { ...prev, firstTokenTime, firstTokenLatencySec } : prev))
+        }
         if (chunk.type === 'delta' || chunk.type === 'reasoning') {
-          setTurnMetrics((prev) => {
-            if (!prev || !prev.running || prev.firstTokenTime !== null || !prev.startTime) return prev
-            const firstTokenTime = Date.now()
-            const firstTokenLatencySec = Number(((firstTokenTime - prev.startTime) / 1000).toFixed(1))
-            return { ...prev, firstTokenTime, firstTokenLatencySec }
-          })
           const kind = chunk.type === 'delta' ? ('text' as const) : ('reasoning' as const)
           const value = (chunk.type === 'delta' ? chunk.text : chunk.reasoning) ?? ''
+          if (value && metricsAcc) {
+            // 传原始文本：字符数在累加器里累计、收尾时统一估算，逐分片 ceil 会成倍虚高。
+            if (recordTurnDelta(metricsAcc, metricsNow, value)) publishFirstToken(metricsAcc)
+          }
           if (value) {
             const queue = pendingItemsRef.current
             const tail = queue[queue.length - 1]
@@ -2418,9 +2446,25 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
           scheduleFlush()
           return
         }
+        // 工具调用参数的流式分片（state === 'streaming'）仍然是模型在输出：不结算流式时长，
+        // 反而要把参数计入输出（首 token / 估算 token / 输出时长）。
+        const isToolArgStream = chunk.type === 'tool' && chunk.tool?.state === 'streaming'
+        if (metricsAcc && isToolArgStream && chunk.tool) {
+          if (recordToolArgStream(metricsAcc, chunk.tool.callId, chunk.tool.streamingCharCount ?? 0, metricsNow)) {
+            publishFirstToken(metricsAcc)
+          }
+        } else if (metricsAcc) {
+          // 其余非流式分片（状态通知、usage、轮次结束、工具执行态）意味着模型已停止输出，
+          // 结算本段流式时长，输出速率只用真正的生成时间做分母。
+          pauseTurnStreaming(metricsAcc, metricsNow)
+        }
         if (chunk.type === 'usage') {
-          if (typeof chunk.usage?.completionTokens === 'number') {
-            setTurnMetrics((prev) => (prev ? { ...prev, completionTokens: chunk.usage!.completionTokens } : prev))
+          if (typeof chunk.usage?.completionTokens === 'number' && metricsAcc) {
+            recordTurnUsage(metricsAcc, chunk.usage.completionTokens)
+            const totalTokens = metricsAcc.usageTokens
+            setTurnMetrics((prev) =>
+              prev ? { ...prev, completionTokens: totalTokens, tokenSource: totalTokens > 0 ? 'usage' : prev.tokenSource } : prev
+            )
           }
           if (typeof chunk.usage?.promptTokens === 'number') {
             contextUsageRef.current = chunk.usage.promptTokens
@@ -2586,29 +2630,25 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
 
       if (chunk.type === 'done' || chunk.type === 'error') {
         if (isCurrentTopic) {
-          setTurnMetrics((prev) => {
-            if (!prev || !prev.startTime) return prev
-            const endTime = Date.now()
-            const totalSec = Math.max(0.1, (endTime - prev.startTime) / 1000)
-            const genSec = prev.firstTokenTime ? Math.max(0.1, (endTime - prev.firstTokenTime) / 1000) : totalSec
-            const lastTurn = chatRef.current[chatRef.current.length - 1]
-            const estTokens = lastTurn ? estimateTokensFromText(lastTurn.text || '') : 0
-            const tokens = prev.completionTokens > 0 ? prev.completionTokens : estTokens
-            const speedTokPerSec = Math.round(tokens / genSec)
-            const durationStr = totalSec < 10
-              ? `${totalSec.toFixed(1)}s`
-              : totalSec < 60
-                ? `${Math.round(totalSec)}s`
-                : `${Math.floor(totalSec / 60)}m ${Math.round(totalSec % 60)}s`
-            return {
-              ...prev,
-              running: false,
-              endTime,
-              completionTokens: tokens,
-              speedTokPerSec,
-              durationStr
-            }
-          })
+          const acc = turnMetricsAccRef.current
+          const summary = acc ? finalizeTurnMetrics(acc, Date.now()) : null
+          if (summary && acc) {
+            const endTime = acc.endedAt
+            setTurnMetrics((prev) => {
+              if (!prev) return prev
+              return {
+                ...prev,
+                running: false,
+                endTime,
+                completionTokens: summary.completionTokens,
+                speedTokPerSec: summary.speedTokPerSec,
+                firstTokenLatencySec: summary.firstTokenLatencySec,
+                durationStr: summary.durationStr,
+                generationSec: summary.generationSec,
+                tokenSource: summary.tokenSource
+              }
+            })
+          }
         }
         if (targetTopicId) {
           requestToTopicId.current.delete(reqId)
@@ -2834,6 +2874,7 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
       { id: crypto.randomUUID(), taskRoundId, role: 'assistant', text: '', pending: true }
     ])
     const startTimingNow = Date.now()
+    turnMetricsAccRef.current = createTurnMetricsAcc(startTimingNow)
     setTurnMetrics({
       running: true,
       startTime: startTimingNow,
@@ -2843,7 +2884,9 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
       completionTokens: 0,
       speedTokPerSec: null,
       firstTokenLatencySec: null,
-      durationStr: null
+      durationStr: null,
+      generationSec: null,
+      tokenSource: null
     })
     const gate = { cancelled: false, summarizeRequestId: null as string | null }
     preSendRef.current = gate
@@ -2951,6 +2994,8 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
         { id: crypto.randomUUID(), taskRoundId, role: 'assistant', text: '', pending: true }
       ])
 
+      // 请求在压缩/准备完成后才真正发出：TTFT 从这里起算。
+      if (turnMetricsAccRef.current) markTurnDispatched(turnMetricsAccRef.current, Date.now())
       void window.assistantLite.ai.stream({
         requestId,
         taskRoundId,
@@ -3061,15 +3106,21 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
       activeRequestId.current = null
     }
     setTurnMetrics((prev) => {
-      if (!prev || !prev.running || !prev.startTime) return prev
-      const endTime = Date.now()
-      const totalSec = Math.max(0.1, (endTime - prev.startTime) / 1000)
-      const durationStr = totalSec < 10
-        ? `${totalSec.toFixed(1)}s`
-        : totalSec < 60
-          ? `${Math.round(totalSec)}s`
-          : `${Math.floor(totalSec / 60)}m ${Math.round(totalSec % 60)}s`
-      return { ...prev, running: false, endTime, durationStr }
+      const acc = turnMetricsAccRef.current
+      if (!prev || !prev.running || !acc) return prev
+      // 手动停止也按同一口径结算（含 token 估算与输出速率），而不是只留下耗时。
+      const summary = finalizeTurnMetrics(acc, Date.now())
+      return {
+        ...prev,
+        running: false,
+        endTime: acc.endedAt,
+        completionTokens: summary.completionTokens,
+        speedTokPerSec: summary.speedTokPerSec,
+        firstTokenLatencySec: summary.firstTokenLatencySec,
+        durationStr: summary.durationStr,
+        generationSec: summary.generationSec,
+        tokenSource: summary.tokenSource
+      }
     })
     // The user chose to interrupt — hand queued notes back to the input box
     // instead of auto-firing a new request.
@@ -3185,6 +3236,7 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
     setChat([])
     setTodoList(null)
     setTurnMetrics(null)
+    turnMetricsAccRef.current = null
     setInput('')
     if (!options?.preserveHistoryOpen) {
       setShowHistory(false)
@@ -3309,6 +3361,7 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
     setEditingUser(null)
     setChat(turnsToLoad)
     setTurnMetrics(null)
+    turnMetricsAccRef.current = null
     const nextModel = loadedTopic.model || selectedModelRef.current
     if (loadedTopic.model) setSelectedModel(loadedTopic.model)
     // Restore the session context saved with the topic. MCP connection state is
@@ -4195,28 +4248,104 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
             }
             const isLastAssistant = index === chat.length - 1
             const showMessageActions = !turn.pending
-            const hasTurnStats = isLastAssistant && !!turnMetrics && (turnMetrics.running || !!turnMetrics.durationStr)
-            const liveTurnStats = hasTurnStats && !!turn.pending && turnMetrics.running
-            const settledTurnStats = hasTurnStats && !turn.pending && !turnMetrics.running && !!turnMetrics.durationStr
-            const turnStatsTitle = hasTurnStats
-              ? isZh
-                ? `本轮生成性能统计\n总计耗时：${turnMetrics.durationStr ?? `${turnMetrics.liveSeconds}s`}${turnMetrics.firstTokenLatencySec ? `\n首字延迟 (TTFT)：${turnMetrics.firstTokenLatencySec}s` : ''}${turnMetrics.speedTokPerSec ? `\n输出速率：${turnMetrics.speedTokPerSec} tok/s` : ''}${turnMetrics.completionTokens ? `\n生成词数：${turnMetrics.completionTokens} tokens` : ''}`
-                : `Turn metrics\nDuration: ${turnMetrics.durationStr ?? `${turnMetrics.liveSeconds}s`}${turnMetrics.firstTokenLatencySec ? `\nTTFT: ${turnMetrics.firstTokenLatencySec}s` : ''}${turnMetrics.speedTokPerSec ? `\nSpeed: ${turnMetrics.speedTokPerSec} tok/s` : ''}${turnMetrics.completionTokens ? `\nTokens: ${turnMetrics.completionTokens}` : ''}`
-              : undefined
+            // 收窄一次 turnMetrics（state 可空），后续统计都基于 tm，避免重复判空。
+            const tm = isLastAssistant ? turnMetrics : null
+            const hasTurnStats = !!tm && (tm.running || !!tm.durationStr)
+            const liveTurnStats = hasTurnStats && !!turn.pending && tm.running
+            const settledTurnStats = hasTurnStats && !turn.pending && !tm.running && !!tm.durationStr
+            // 总耗时优先放进上方“已完成”折叠统计条；没有折叠条（纯对话）时才回落到页面底部统计
+            const turnHasFold =
+              settledTurnStats &&
+              !!getTurnProcessFold(
+                turn.blocks?.length ? turn.blocks : turn.text ? [{ kind: 'text' as const, text: turn.text }] : [],
+                !!turn.pending,
+                !!turn.error,
+                stripForgedRecap
+              )
+            const showDurationInStats = settledTurnStats && !turnHasFold
+            // 统计口径与 turnMetrics.ts 对齐：总计耗时含工具/准备阶段，TTFT 从请求真正
+            // 发出起算，输出速率只用模型流式输出时长做分母，词数优先取 provider usage 累计。
+            const statLines: string[] = []
+            const settledStatParts: React.ReactNode[] = []
+            if (hasTurnStats && tm) {
+              const durationText = tm.durationStr ?? `${tm.liveSeconds}s`
+              statLines.push(isZh ? `总计耗时：${durationText}` : `Duration: ${durationText}`)
+              if (tm.firstTokenLatencySec !== null) {
+                statLines.push(
+                  isZh ? `首字延迟 (TTFT)：${tm.firstTokenLatencySec}s` : `TTFT: ${tm.firstTokenLatencySec}s`
+                )
+              }
+              if (tm.generationSec !== null && tm.generationSec > 0) {
+                statLines.push(isZh ? `模型输出时长：${tm.generationSec}s` : `Model output time: ${tm.generationSec}s`)
+              }
+              if (tm.speedTokPerSec !== null && tm.speedTokPerSec > 0) {
+                statLines.push(
+                  isZh
+                    ? `输出速率：${tm.speedTokPerSec} tok/s（按模型输出时长计）`
+                    : `Speed: ${tm.speedTokPerSec} tok/s (over model output time)`
+                )
+              }
+              if (tm.completionTokens > 0) {
+                const sourceNote = tm.tokenSource === 'estimate' ? (isZh ? '（估算）' : ' (estimated)') : ''
+                statLines.push(
+                  isZh
+                    ? `生成词数：${tm.completionTokens} tokens${sourceNote}`
+                    : `Tokens: ${tm.completionTokens}${sourceNote}`
+                )
+              }
+            }
+            const turnStatsTitle = hasTurnStats ? `${isZh ? '本轮生成性能统计' : 'Turn metrics'}\n${statLines.join('\n')}` : undefined
+            if (settledTurnStats && tm) {
+              if (showDurationInStats && tm.durationStr) {
+                settledStatParts.push(<span key="duration">{tm.durationStr}</span>)
+              }
+              if (tm.firstTokenLatencySec !== null) {
+                settledStatParts.push(
+                  <span key="ttf" className="chat-turn-stats__ttf">
+                    ttf <span className="chat-turn-stats__num">{tm.firstTokenLatencySec}s</span>
+                  </span>
+                )
+              }
+              if (tm.speedTokPerSec !== null && tm.speedTokPerSec > 0) {
+                settledStatParts.push(
+                  <span key="speed" className="chat-turn-stats__accent">
+                    {tm.speedTokPerSec} tok/s
+                  </span>
+                )
+              }
+              if (tm.completionTokens > 0) {
+                settledStatParts.push(
+                  <span key="tokens">
+                    <span className="chat-turn-stats__num">
+                      {tm.completionTokens >= 1000
+                        ? `${(tm.completionTokens / 1000).toFixed(1)}k`
+                        : tm.completionTokens}
+                    </span>{' '}
+                    tok
+                  </span>
+                )
+              }
+            }
             return (
               <div key={turn.id ?? index} className="result markdown-body" style={{ position: 'relative' }}>
-                <AssistantTurnBody turn={turn} isZh={isZh} t={t} onRevert={revertTool} />
-                {liveTurnStats && (
-                  <div className="chat-turn-stats chat-turn-stats--live" title={turnStatsTitle}>
+                <AssistantTurnBody
+                  turn={turn}
+                  isZh={isZh}
+                  t={t}
+                  onRevert={revertTool}
+                  durationText={settledTurnStats && turnHasFold ? (tm?.durationStr ?? undefined) : undefined}
+                />
+                {liveTurnStats && tm && (
+                  <div className="chat-turn-stats chat-turn-stats--live chat-turn-stats--footer" title={turnStatsTitle}>
                     <span className="chat-turn-stats__dot" aria-hidden="true" />
                     <span>
                       {isZh ? '生成中' : 'Generating'}{' '}
-                      {Math.floor(turnMetrics.liveSeconds / 60)}:{String(turnMetrics.liveSeconds % 60).padStart(2, '0')}
+                      {Math.floor(tm.liveSeconds / 60)}:{String(tm.liveSeconds % 60).padStart(2, '0')}
                     </span>
                   </div>
                 )}
                 {showMessageActions && (
-                  <div className={`chat-msg-actions${settledTurnStats ? ' chat-msg-actions--has-stats' : ''}`}>
+                  <div className="chat-msg-actions">
                     <button
                       type="button"
                       onClick={() => copyTurnText(turn.id ?? `asst-${index}`, stripForgedRecap(turn.text))}
@@ -4235,38 +4364,16 @@ export function ChatMode({ settings }: { settings: AppSettings }) {
                         <Icon name="undo-2" size={13} />
                       </button>
                     )}
-                    {settledTurnStats && (
-                      <span className="chat-turn-stats" title={turnStatsTitle}>
-                        <span>{turnMetrics.durationStr}</span>
-                        {turnMetrics.firstTokenLatencySec !== null && (
-                          <span className="chat-turn-stats__ttf">
-                            <span className="chat-turn-stats__sep">·</span>{' '}
-                            ttf <span className="chat-turn-stats__num">{turnMetrics.firstTokenLatencySec}s</span>
-                          </span>
-                        )}
-                        {turnMetrics.speedTokPerSec !== null && turnMetrics.speedTokPerSec > 0 && (
-                          <>
-                            <span className="chat-turn-stats__sep">·</span>
-                            <span className="chat-turn-stats__accent">
-                              {turnMetrics.speedTokPerSec} tok/s
-                            </span>
-                          </>
-                        )}
-                        {turnMetrics.completionTokens > 0 && (
-                          <>
-                            <span className="chat-turn-stats__sep">·</span>
-                            <span>
-                              <span className="chat-turn-stats__num">
-                                {turnMetrics.completionTokens >= 1000
-                                  ? `${(turnMetrics.completionTokens / 1000).toFixed(1)}k`
-                                  : turnMetrics.completionTokens}
-                              </span>{' '}
-                              tok
-                            </span>
-                          </>
-                        )}
-                      </span>
-                    )}
+                  </div>
+                )}
+                {settledTurnStats && (
+                  <div className="chat-turn-stats chat-turn-stats--footer" title={turnStatsTitle}>
+                    {settledStatParts.map((part, partIndex) => (
+                      <React.Fragment key={partIndex}>
+                        {partIndex > 0 && <span className="chat-turn-stats__sep">·</span>}
+                        {part}
+                      </React.Fragment>
+                    ))}
                   </div>
                 )}
               </div>
